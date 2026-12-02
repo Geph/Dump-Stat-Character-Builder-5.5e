@@ -27,6 +27,7 @@ import type { RollBonusConfig } from "@/lib/compendium/roll-bonus-config"
 import type { DetectFeatureContext } from "@/lib/import/detect-feature-modifiers"
 import { spellNamePlaceholder } from "@/lib/import/resolve-linked-modifier-spells"
 import { parseSubclassSpellTable } from "@/lib/import/subclass-spell-table"
+import { splitSpellTitles } from "@/lib/import/spell-title-list"
 import { PSIONIC_TALENT_WIRING_RULES } from "@/lib/import/psionic-talent-wiring"
 import {
   matchThirdPartyResourceHeader,
@@ -534,28 +535,29 @@ function unlockLevelNear(text: string, index: number): number | undefined {
   return match ? Number(match[1]) : undefined
 }
 
-function parseSpellNameList(fragment: string): string[] {
+function parseSpellNameList(fragment: string, allowCastAlternatives = false): string[] {
   const cleaned = fragment
-    .replace(/\s+targeting\b[\s\S]*$/i, "")
+    .replace(/,\s*(?:but|which|(?:and\s+)?when|(?:and\s+)?gain access)\b.*$/i, "")
+    .replace(/\s+(?:targeting|on (?:yourself|them|it|the target)|once|while wearing)\b.*$/i, "")
+    .replace(/\s+as (?:an? |a bonus )?(?:action|reaction)\b.*$/i, "")
+    .replace(/\s+without (?:expending|a spell slot|verbal|somatic|material)\b.*$/i, "")
     .replace(/^the\s+/i, "")
-    .replace(/\s+spells?$/i, "")
+    .replace(/^spells?\s+(?!in\b|from\b|with\b|using\b|as\b)/i, "")
+    .replace(/\s+(?:spells?|cantrips?|each)$/i, "")
     .trim()
   if (!cleaned) return []
-  return cleaned
-    .split(/\s*,\s*|\s+and\s+/i)
-    // Oxford-comma lists ("…, and seeming") leave a leading "and" on the last part.
-    .map((part) => part.trim().replace(/^(?:and|or)\s+/i, "").replace(/^the\s+/i, ""))
+  return splitSpellTitles(cleaned, allowCastAlternatives ? "split" : "skip-choice")
+    .map((part) => part.replace(/^the\s+/i, ""))
     .filter((part) => part.length > 1 && looksLikeNamedSpell(part))
 }
 
 /** Reject chooser / pool phrasing that is not a concrete spell title. */
 function looksLikeNamedSpell(name: string): boolean {
-  if (/^spells?(?:$|\s+(?:using|that|you|from|with)\b)/i.test(name)) return false
+  if (/^(?:spells?|cantrips?|glyphs|necromantic|more potent)$/i.test(name)) return false
   if (/\d/.test(name)) return false
-  if (/^(one|two|three|four|five|six|a|an|any|it|this|that|them|the|each|whether|how|what)\b/i.test(name)) {
-    return false
-  }
-  if (/\b(of your|that you|level|prepared|from your|circle|domain|oath|psi|expend(?:ing)?|spend(?:ing)?)\b/i.test(name)) {
+  if (/^(one|two|three|four|five|six|a|an|any|another|it|this|that|these|those|them|the|each|whether|how|what|as|which|your|you|following|chosen)\b/i.test(name)) return false
+  if (/^(ability to|gain access|to learn|spells?|using|stored spell|both of them|except for|in that way|of a ritual|effects of|can cast|in beast form|alchemical process)\b/i.test(name)) return false
+  if (/\b(of your|that you|level|prepared|from your|domain spells?|circle spells?|oath spells?|psi|spell list|expend(?:ing)?|spend(?:ing)?)\b/i.test(name)) {
     return false
   }
   if (!/^[A-Za-z]/.test(name)) return false
@@ -2870,7 +2872,7 @@ export const FEATURE_MODIFIER_RULES: FeatureModifierRule[] = [
     // single-name "the X cantrip" (singular) match.
     id: "spell.know_cantrips_named_list",
     confidence: "high",
-    test: /\bthe\s+([A-Za-z][A-Za-z',\/ -]+?)\s+cantrips\b/i,
+    test: /\b(?:knows?|learns?|gains?)\s+the\s+([A-Za-z][A-Za-z',\/ -]+?)\s+cantrips\b/i,
     build: (match, ctx) => {
       const names = parseSpellNameList(match[1] ?? "")
       if (!names.length) return null
@@ -2904,7 +2906,12 @@ export const FEATURE_MODIFIER_RULES: FeatureModifierRule[] = [
       if (/\bcantrip\b/i.test(match[0])) return null
       const spellName = match[1].trim()
       if (!spellName || !looksLikeNamedSpell(spellName)) return null
-      if (/\b(d20|Common|Sylvan|Infernal|language|languages)\b/i.test(spellName)) return null
+      if (
+        ctx.contentKind !== "species_trait" &&
+        !/^(?:you\s+)?knows?\b/i.test(text.trim()) &&
+        !/\b(?:level\s+\d+|cantrips?|spells?)\b/i.test(text)
+      ) return null
+      if (/\b(d20|Common|Sylvan|Infernal|Druidic|Thieves' Cant|language|languages)\b/i.test(spellName)) return null
       // "After you know the d20 result" and similar non-spell "know" clauses.
       if (/\bknow\s+the\s+d20\b/i.test(text) && /d20/i.test(spellName)) return null
       return spellsKnownInstance(ctx, `know_named_${spellName}`, [spellName], spellName)
@@ -2947,7 +2954,7 @@ export const FEATURE_MODIFIER_RULES: FeatureModifierRule[] = [
     id: "spell.can_cast_named",
     confidence: "high",
     scope: "full",
-    test: /\byou can cast(?:\s+the)?\s+(.+?)\s+spells?\b/i,
+    test: /\byou can cast(?:\s+the)?\s+([A-Za-z][A-Za-z'’/ ,-]*?)\s+spells?\b/i,
     build: (match, ctx, text) => {
       const ritualOnly = /\bbut only as(?:\s+a)?\s+rituals?\b/i.test(text)
       if (!ritualOnly && /\bat will\b/i.test(text)) return null
@@ -2994,7 +3001,7 @@ export const FEATURE_MODIFIER_RULES: FeatureModifierRule[] = [
       const names = [
         ...new Set(
           [...text.matchAll(new RegExp(GAIN_CAST_NAMED_PATTERN.source, "gi"))].flatMap((entry) =>
-            parseSpellNameList(entry[1] ?? ""),
+            parseSpellNameList(entry[1] ?? "", true),
           ),
         ),
       ]
@@ -3095,7 +3102,7 @@ export const FEATURE_MODIFIER_RULES: FeatureModifierRule[] = [
     test:
       /\byou can cast\s+([A-Za-z][A-Za-z',\/ -]{2,120}?)\s+without\s+(?:expending\s+)?a\s+spell\s+slot\b/i,
     build: (match, ctx, text) => {
-      const names = parseSpellNameList(match[1])
+      const names = parseSpellNameList(match[1], true)
       if (!names.length) return null
       const withoutComponents = /\bwithout[^.]{0,60}\bcomponents?\b/i.test(text)
       return fxInstance(newInstanceId(), effectCatalogRefId("cast_spell"), {
@@ -3208,7 +3215,7 @@ export const FEATURE_MODIFIER_RULES: FeatureModifierRule[] = [
       /\bcast\s+([A-Za-z][A-Za-z'\/ -]{2,60}?)\s+(?:once\s+)?without\s+expending\s+(?:a\s+spell\s+slots?(?:\s+or\s+psi\s+points?)?|psi\s+points?)/i,
     build: (match, ctx) => {
       const fragment = match[1].replace(/\s+at\s+will$/i, "").replace(/\s+once$/i, "")
-      const names = parseSpellNameList(fragment)
+      const names = parseSpellNameList(fragment, true)
       if (!names.length) return null
       return spellsKnownInstance(
         ctx,
@@ -3246,7 +3253,7 @@ export const FEATURE_MODIFIER_RULES: FeatureModifierRule[] = [
       if (!fromGain && !/\bcast\b/i.test(text)) return null
       const names = parseSpellNameList(fromGain ?? fromLearn ?? "")
       if (!names.length) return null
-        if (names.some(name => /\b(?:discipline|talent|feature|technique)\b/i.test(name))) return null
+      if (names.some(name => /\b(?:discipline|talent|feature|technique)\b/i.test(name))) return null
       return spellsKnownInstance(ctx, "learn_named", names, names.join(", "))
     },
   },

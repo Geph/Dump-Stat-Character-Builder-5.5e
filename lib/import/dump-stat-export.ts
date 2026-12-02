@@ -8,6 +8,7 @@ import {
   insertRows,
   listRows,
   upsertByName,
+  upsertSubclasses,
 } from "@/lib/db/repository"
 import { normalizeEquipmentRows } from "@/lib/import/normalize-equipment"
 import { sanitizeImportRowSource } from "@/lib/import/sanitize-import-source"
@@ -153,11 +154,7 @@ export async function importDumpStatExportItems(
       name: row.name as string,
     }))
     const [enriched] = enrichImportedSubclassRows([row], classNameById, spellCatalog)
-    await deleteWhere("subclasses", [
-      { op: "eq", column: "name", value: enriched.name as string },
-      { op: "eq", column: "source", value: source },
-    ])
-    await insertRows("subclasses", [enriched])
+    await upsertSubclasses([enriched])
     breakdown.subclasses = (breakdown.subclasses ?? 0) + 1
     totalImported += 1
   }

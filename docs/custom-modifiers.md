@@ -252,6 +252,11 @@ questions (merged character state vs per-use card).
 | Custom abilities | `grant_custom_ability`, `modify_custom_ability` | `activate_custom_ability` |
 | Healing | `healing_received_modifier`, `spell_healing_modifier` | `heal_self`, `heal_from_pool`, `grant_temp_hp`, `grant_inspiration` (Heroic Inspiration toggle) |
 
+For a worn item's passive bonus to every saving throw, use an `aura` with
+`radiusFeet: 0`, `affectsSelf: true`, `affectsAllies: false`, and a fixed
+`saveBonusConfig`. The SRD Ring and Cloak of Protection pair this with an
+`ac` flat bonus. The item's attunement gates both modifiers.
+
 Legacy FeatureEffect aliases still **load**: `check_advantage`, `check_bonus`,
 `check_disadvantage`, `buff_ally_roll`, `debuff_enemy_roll`. They are excluded
 from the catalog UI (`EXCLUDED_ACTION_CATALOG_KINDS`) and map onto

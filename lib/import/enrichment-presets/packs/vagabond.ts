@@ -504,6 +504,16 @@ export const VAGABOND_PRESETS: EnrichmentPreset[] = [
     ],
   },
   {
+    id: "vagabond.subclass.arcane_strike",
+    pack: "vagabond",
+    target: "subclass_feature",
+    match: { subclassClassName: /^vagabond$/i, name: /^arcane strike$/i, description: /sorcerer cantrip/i },
+    operations: [
+      { op: "setActivation", activation: { action: true, usesExistingClassFeature: true, existingClassFeatureName: "Extra Attack" } },
+      { op: "setSheetDisplay", sheetDisplay: { combatActions: true } },
+    ],
+  },
+  {
     id: "vagabond.subclass.spellbranding",
     pack: "vagabond",
     target: "subclass_feature",

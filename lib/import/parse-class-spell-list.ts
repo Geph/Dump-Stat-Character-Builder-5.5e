@@ -1,7 +1,6 @@
 import { stripHtml } from "@/lib/import/normalize-equipment"
+import { splitSpellTitles } from "@/lib/import/spell-title-list"
 import { DEFAULT_SPELL_SCHOOL_NAMES } from "@/lib/compendium/schools-of-magic"
-
-const SPELL_NAME_SPLIT = /\s*,\s*|\s+and\s+|\s*;\s*/g
 
 /** Fixed SRD set for import parsers that need a stable regex. */
 export const SPELL_SCHOOLS = DEFAULT_SPELL_SCHOOL_NAMES
@@ -52,8 +51,7 @@ function normalizeSpellName(name: string): string {
 }
 
 function splitSpellNames(chunk: string): string[] {
-  return chunk
-    .split(SPELL_NAME_SPLIT)
+  return splitSpellTitles(chunk)
     .map(normalizeSpellName)
     .filter((name) => name.length > 1 && !/^choose\b/i.test(name) && !/^\d/.test(name))
 }

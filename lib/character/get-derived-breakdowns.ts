@@ -521,16 +521,8 @@ export function getDerivedCharacterBreakdowns(inputs: CharacterBuildInputs): Der
         derived.proficiencyBonus,
       )
     }
-    if (save.auraBonus) {
-      recorder.addSimple(
-        key,
-        {
-          sourceType: "feature",
-          source: "Aura",
-          label: "Aura save bonus",
-        },
-        save.auraBonus,
-      )
+    for (const contribution of save.auraContributions ?? []) {
+      recorder.add(key, contribution)
     }
   }
 

@@ -80,6 +80,23 @@ function acBonusEffects(
   ]
 }
 
+function protectionEffects(instanceId: string, label: string): LinkedModifierInstance[] {
+  return [
+    ...acBonusEffects(`${instanceId}_ac`, 1, label),
+    charInstance(`${instanceId}_saves`, "cat_char_aura", [
+      {
+        id: modId(`${instanceId}_saves`),
+        type: "aura",
+        radiusFeet: 0,
+        affectsSelf: true,
+        affectsAllies: false,
+        saveBonusConfig: { mode: "fixed", fixed: 1 },
+        label,
+      },
+    ]),
+  ]
+}
+
 function healPotionEffects(instanceId: string, dice: string, label: string): LinkedModifierInstance[] {
   return [
     fxInstance(instanceId, FEAT_MODIFIER_CATALOG.healSelf, {
@@ -169,7 +186,11 @@ function presetForRow(row: MagicItemSeedRow): MagicItemPreset | null {
   const presets: Record<string, MagicItemPreset> = {
     "Ring of Protection": {
       requires_attunement: true,
-      magic_effects: acBonusEffects("modinst_ring_protection_ac", 1, "Ring of Protection"),
+      magic_effects: protectionEffects("modinst_ring_protection", row.name),
+    },
+    "Cloak of Protection": {
+      requires_attunement: true,
+      magic_effects: protectionEffects("modinst_cloak_protection", row.name),
     },
     "Elven Chain": {
       magic_effects: acBonusEffects("modinst_elven_chain", 1, "Elven Chain", true),

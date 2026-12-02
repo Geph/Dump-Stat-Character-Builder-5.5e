@@ -1,4 +1,5 @@
 import { stripHtml } from "@/lib/import/normalize-equipment"
+import { splitSpellTitles } from "@/lib/import/spell-title-list"
 import { resolvePreferredNameMatch, type NamedSourceRow } from "@/lib/compendium/prefer-same-source"
 
 export type SubclassSpellTableRow = {
@@ -22,8 +23,6 @@ export type ParsedSubclassSpellTable = {
   tableCount?: number
 }
 
-const SPELL_NAME_SPLIT = /\s*,\s*|\s+and\s+|\s*;\s*/g
-
 const LEVEL_COLUMN_RE =
   /^(?:\d+\s*(?:st|nd|rd|th)?(?:\s*[-–]?\s*level)?|level)$/i
 
@@ -46,8 +45,7 @@ function parseHtmlTableRows(tableHtml: string): string[][] {
 }
 
 function splitSpellNames(chunk: string): string[] {
-  return chunk
-    .split(SPELL_NAME_SPLIT)
+  return splitSpellTitles(chunk)
     .map((name) => name.trim().replace(/\*+/g, ""))
     .filter((name) => name.length > 1 && !/^choose\b/i.test(name))
 }

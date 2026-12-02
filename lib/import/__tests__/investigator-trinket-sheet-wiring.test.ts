@@ -14,6 +14,8 @@ import {
 } from "@/lib/import/enrichment-presets/packs/investigator"
 import type { ImportContent } from "@/lib/import/content-schema"
 import { resolveFeatureSheetDisplay } from "@/lib/compendium/feature-sheet-display"
+import type { LinkedModifierInstance } from "@/lib/compendium/linked-modifiers"
+import { resolveLinkedModifierSpells } from "@/lib/import/resolve-linked-modifier-spells"
 import type { Equipment, Feature } from "@/lib/types"
 import type { SheetActionEntry } from "@/lib/character/sheet-actions"
 
@@ -98,6 +100,26 @@ describe("trinket action cost", () => {
 
 describe("Investigator subclass trinkets", () => {
   const sanitized = sanitizeInvestigatorImportContent(loadInvestigatorSeed())
+
+  it.each([
+    ["Cold Iron Pendant", "Detect Evil and Good"],
+    ["Consecrated Whetstone", "Magic Weapon"],
+    ["Glass Medallion", "Invisibility"],
+  ])("resolves the bundled item and ability grants for %s", (item, spell) => {
+    type BundledRow = { name: string; linkedModifiers: LinkedModifierInstance[] }
+    const seed = loadInvestigatorSeed() as unknown as { abilities: BundledRow[]; equipment: BundledRow[] }
+    for (const rows of [seed.abilities, seed.equipment]) {
+      const row = rows.find((entry) => entry.name === item)
+      const linked = resolveLinkedModifierSpells(row?.linkedModifiers, [{ id: "catalog-spell", name: spell }]) ?? []
+      const known = linked.flatMap((entry) => entry.characteristics ?? [])
+        .filter((entry) => entry.type === "spells_known")
+        .flatMap((entry) => entry.spells ?? [])
+      expect(known.map((entry) => entry.spellId)).toEqual(["catalog-spell"])
+      const casts = linked.flatMap((entry) => entry.activation?.effects ?? [])
+        .filter((entry) => entry.kind === "cast_spell")
+      expect(casts.map((entry) => entry.castSpellName)).toEqual([spell])
+    }
+  })
 
   it("adds each subclass trinket to the inventory as a magic item", () => {
     const byName = new Map((sanitized.equipment ?? []).map((row) => [row.name, row]))

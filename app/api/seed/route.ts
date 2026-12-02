@@ -9,6 +9,7 @@ import {
   insertRows,
   listRows,
   upsertByName,
+  upsertSubclasses,
 } from "@/lib/db/repository"
 import { enrichSrdClassList } from "@/lib/compendium/enrich-srd-classes"
 import { enrichSrdSubclassList } from "@/lib/compendium/enrich-srd-subclasses"
@@ -74,10 +75,7 @@ export async function POST(request: NextRequest) {
       spellCatalog,
     )
 
-    for (const source of LEGACY_SRD_SOURCES) {
-      await deleteWhere("subclasses", [{ op: "eq", column: "source", value: source }])
-    }
-    await insertRows("subclasses", subclassesWithIds)
+    await upsertSubclasses(subclassesWithIds)
 
     for (const source of [...LEGACY_SRD_SOURCES, "SRD"]) {
       await deleteWhere("class_resources", [{ op: "eq", column: "source", value: source }])

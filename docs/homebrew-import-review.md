@@ -250,7 +250,12 @@ Goal: audit → fix Drive JSON / enrichment / prompts → run smoke tests.
 
 ### Ability catalogs (standalone)
 
-Keep multi-class libraries **separate** from the class JSON when they are reused (Psion disciplines, LaserLlama exploits, etc.):
+Keep multi-class libraries **separate** from the class JSON when they are reused (Psion disciplines, LaserLlama exploits, etc.).
+
+For Psion Alternate Effects, keep the spell names and point costs together in
+the discipline's two-column table. Prose cost lists can also appear under an
+Alternate Effects heading or within a specialization. The bundled-grant test
+compares stored spell selections and costs against these lists.
 
 ```text
 Ability catalog: /Users/…/import-json/kibbles-psion-custom
@@ -350,6 +355,8 @@ Package scripts:
 - `npm run test:import-homebrew` — unit + footgun + Drive smoke vitests
 
 ## Checklist Cursor should always run
+
+After changing bundled spell grants, run `pnpm exec vitest run lib/seed-packs/__tests__/spell-references.test.ts`. It checks generated SRD class and subclass grants and both publisher packs against the combined spell catalog. A missing reference can be a parsing error or a genuine dependency. The Martyr's Burden of Truth table references *Word of Transience*, whose spell entry is absent from the bundled source.
 
 **Structural (auto-fixable)**
 
@@ -482,6 +489,12 @@ the chosen weapon, once-per-turn damage, proficiency restriction and duration;
 Arcane Dominance exposes a combat Bonus Action but combined spell-slot payment is
 manual. Do not reintroduce unconditional damage bonuses or fake single-slot costs
 to make a coverage report appear fully wired.
+
+Mage Brand’s Arcane Strike appears with the Attack action. The player chooses an
+eligible Sorcerer cantrip they already know and replaces one attack. House of
+Bishops supplies spell slots through its Intelligence-based third-caster
+subclass configuration. Its Spellcasting feature explains preparation and
+recommends Wizard spells for the player to choose.
 
 | Gate | What |
 | --- | --- |

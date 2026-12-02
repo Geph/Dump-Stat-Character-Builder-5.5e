@@ -36,6 +36,18 @@ describe("parseAlternateEffectsSpellNames", () => {
     expect(parseAlternateEffectsSpellNames(html)).toEqual([])
   })
 
+  it("ignores ranges and die results in unrelated ability descriptions", () => {
+    expect(parseAlternateEffectsSpellNames("Range: 20-foot cone centered on you.")).toEqual([])
+    const hitTable = "<table><tr><th>Roll</th><th>Damage</th></tr><tr><td>1–2</td><td>Acid</td></tr></table>"
+    expect(parseAlternateEffectsSpellNames("Alternate Effects: " + hitTable)).toEqual([])
+  })
+
+  it("preserves complete compound spell titles and ordinary lists in cost rows", () => {
+    const list = "Alternate Effects. 1—detect good and evil, shield and jump; 5—dispel evil and good"
+    expect(parseAlternateEffectsSpellNames(list)).toEqual(["detect good and evil", "shield", "jump", "dispel evil and good"])
+    expect(parseAlternateEffectsSpellNames("1—my custom spell; 2—my other spell")).toEqual(["my custom spell", "my other spell"])
+  })
+
   it("strips trailing homebrew K markers and ignores specialization replacement tables in the base list", () => {
     const html = `<p><strong>Alternate Effects.</strong></p><table><tbody><tr><td>Point Cost</td><td>Alternate Effects</td></tr><tr><td>1</td><td>burning hands, lightning tendrilK</td></tr><tr><td>2</td><td>flaming sphere, scorching ray</td></tr></tbody></table><p><strong>Specializations.</strong></p><p><strong>Cryokinetic.</strong> Its Alternate Effects replace the default table: 1—arctic breathK, entombK; 2—cold snapK.</p>`
     expect(parseAlternateEffectsSpellNames(html)).toEqual([
