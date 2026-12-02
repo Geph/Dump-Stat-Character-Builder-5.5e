@@ -23,8 +23,8 @@ const db = vi.hoisted(() => {
     },
   }
 })
-vi.mock("@/lib/db/repository", () => ({ listRows: db.list, upsertByName: db.upsert, insertRows: db.upsert, deleteWhere: vi.fn() }))
-vi.mock("@/lib/data/indexed-db-store", () => ({ upsertByName: db.upsert }))
+vi.mock("@/lib/db/repository", () => ({ listRows: db.list, upsertByName: db.upsert, upsertSubclasses: (rows: Record<string, unknown>[]) => db.upsert("subclasses", rows), insertRows: db.upsert, deleteWhere: vi.fn() }))
+vi.mock("@/lib/data/indexed-db-store", () => ({ upsertByName: db.upsert, upsertSubclasses: (rows: Record<string, unknown>[]) => db.upsert("subclasses", rows) }))
 vi.mock("@/lib/import/detect-import-collisions-local", () => ({ listRowsLocal: db.list, insertRowsLocal: db.upsert, deleteWhereLocal: vi.fn() }))
 vi.mock("@/lib/data/builder-compendium-cache", () => ({ invalidateBuilderCompendiumCache: vi.fn() }))
 

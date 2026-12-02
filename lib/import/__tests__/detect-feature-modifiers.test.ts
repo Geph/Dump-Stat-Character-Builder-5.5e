@@ -40,6 +40,26 @@ describe("detectFeatureModifiers", () => {
     expect(grants("You can cast enlarge/reduce targeting that creature.")).toContain("import_spell_name:enlarge/reduce")
     expect(grants("You can cast a spell using any spell slots you have.")).toEqual([])
   })
+  it.each([
+    ["You can cast Detect Evil and Good and Identify without a spell slot.", ["Detect Evil and Good", "Identify"]],
+    ["You can cast Magic Weapon once without a spell slot.", ["Magic Weapon"]],
+    ["You can cast Invisibility on yourself.", ["Invisibility"]],
+    ["You can cast Create or Destroy Water or Magic Circle without a spell slot.", ["Create or Destroy Water", "Magic Circle"]],
+    ["You learn the Bless or Bane spells.", []],
+    ["You gain the ability to cast these spells.", []],
+    ["If you know both of these cantrips, you may cast both of them.", []],
+    ["You gain advantage on attack rolls made for cantrips.", []],
+    ["You learn another cantrip, as shown in the table.", []],
+    ["You can cast spells. See the Bard spell list.", []],
+    ["All Captains automatically know Bolster, Born Leader, and Rally.", []],
+  ] as Array<[string, string[]]>)("detects the concrete grants in %s", (text, expectedNames) => {
+    const detected = detectFeatureModifiers(text, baseCtx)
+    const grants = detected.flatMap(({ instance }) => instance.characteristics ?? [])
+      .filter((modifier) => modifier.type === "spells_known")
+      .flatMap((modifier) => modifier.spells ?? [])
+      .map((spell) => spell.spellId)
+    expect([...new Set(grants)]).toEqual(expectedNames.map((name) => `import_spell_name:${name}`))
+  })
   const positiveCases: Array<{
     label: string
     text: string

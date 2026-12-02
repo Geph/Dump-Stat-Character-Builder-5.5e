@@ -39,7 +39,7 @@ function derivedFixture(overrides: Partial<DerivedCharacter> = {}): DerivedChara
       { name: "Stealth", ability: "dexterity", proficient: false, expertise: false, bonus: 2 },
     ],
     saves: [
-      { ability: "strength", proficient: true, bonus: 6 },
+      { ability: "strength", proficient: true, bonus: 7, auraBonus: 1 },
       { ability: "constitution", proficient: true, bonus: 5 },
       { ability: "dexterity", proficient: false, bonus: 2 },
     ],
@@ -79,7 +79,7 @@ describe("buildSheetFieldValues", () => {
     const values = buildSheetFieldValues(inputFixture())
     expect(values["ability.strength.mod"]).toBe("+3")
     expect(values["ability.intelligence.mod"]).toBe("-1")
-    expect(values["save.strength.bonus"]).toBe("+6")
+    expect(values["save.strength.bonus"]).toBe("+7")
     expect(values["skill.athletics.bonus"]).toBe("+6")
     expect(values.initiative).toBe("+2")
     expect(values.proficiencyBonus).toBe("+3")

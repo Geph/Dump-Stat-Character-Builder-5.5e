@@ -10,6 +10,7 @@ import {
   getAllFromStore,
   putRows,
   upsertByName,
+  upsertSubclasses,
 } from "./indexed-db-store"
 
 export type { DumpStatExportItem, ExportItemType } from "@/lib/import/dump-stat-export-format"
@@ -146,18 +147,7 @@ export async function importDumpStatExportItemsLocal(
     }))
     const [enriched] = enrichImportedSubclassRows([row], classNameById, spellCatalog)
 
-    const existing = await getAllFromStore("subclasses")
-    for (const prev of existing) {
-      if (prev.name === enriched.name && prev.source === source) {
-        await deleteIndexedDbRow("subclasses", prev.id as string)
-      }
-    }
-    await putRows("subclasses", [{
-      ...enriched,
-      id: crypto.randomUUID(),
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    }])
+    await upsertSubclasses([enriched])
     breakdown.subclasses = (breakdown.subclasses ?? 0) + 1
     totalImported += 1
   }

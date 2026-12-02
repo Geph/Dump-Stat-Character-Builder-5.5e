@@ -1,4 +1,5 @@
 import { stripHtml } from "@/lib/import/normalize-equipment"
+import { splitSpellTitles } from "@/lib/import/spell-title-list"
 import { spellNamePlaceholder } from "@/lib/import/resolve-linked-modifier-spells"
 import {
   characteristicCatalogRefId,
@@ -6,8 +7,6 @@ import {
 import { charInstance, modId } from "@/lib/compendium/modifier-instance-builders"
 import { createModifierInstanceId, type LinkedModifierInstance } from "@/lib/compendium/linked-modifiers"
 import type { FeatureChoice } from "@/lib/types"
-
-const SPELL_NAME_SPLIT = /\s*,\s*|\s+and\s+|\s*;\s*/gi
 
 /** Strip Kibbles-style trailing homebrew markers (superscript K → "K"). */
 export function stripHomebrewSpellMarker(name: string): string {
@@ -49,14 +48,12 @@ function looksLikeSpellName(name: string): boolean {
 }
 
 function splitSpellNames(chunk: string): string[] {
-  return chunk
-    .split(SPELL_NAME_SPLIT)
+  return splitSpellTitles(chunk)
     .map((name) =>
       stripHomebrewSpellMarker(
         name
           .trim()
           .replace(/\*+/g, "")
-          .replace(/^(?:and|or)\s+/i, "")
           .replace(/[.;:]+$/g, ""),
       ),
     )
@@ -75,8 +72,8 @@ export function parseAlternateEffectsCostRowsFromTable(tableHtml: string): Alter
   const out: AlternateEffectsCostRow[] = []
   for (let r = 1; r < rows.length; r++) {
     const row = rows[r]
-    const cost = parseInt(row[0], 10)
-    if (!Number.isFinite(cost)) continue
+    if (!/^\d+$/.test(row[0])) continue
+    const cost = Number(row[0])
     const spellNames = splitSpellNames(row.slice(1).join(", "))
     if (!spellNames.length) continue
     out.push({ pointCost: cost, spellNames })
@@ -138,6 +135,7 @@ export function baseAlternateEffectsSection(description: string): string {
 /** Collect Alternate Effects cost rows from HTML tables and/or prose in a fragment. */
 export function parseAlternateEffectsCostRowsFromFragment(
   fragment: string | null | undefined,
+  specialization = false,
 ): AlternateEffectsCostRow[] {
   if (!fragment?.trim()) return []
   const rows: AlternateEffectsCostRow[] = []
@@ -147,7 +145,15 @@ export function parseAlternateEffectsCostRowsFromFragment(
     rows.push(...parseAlternateEffectsCostRowsFromTable(tableMatch[1]))
   }
   if (!rows.length) {
-    rows.push(...parseAlternateEffectsCostRowsFromProse(fragment))
+    // HTML cell boundaries disappear in stripHtml. Never turn a roll table or
+    // an ordinary distance in an ability description into a psi spell list.
+    const prose = stripHtml(fragment.replace(/<table\b[^>]*>[\s\S]*?<\/table>/gi, " "))
+    const heading = /\balternate\s+effects?\b/i.exec(prose)
+    const standaloneCostList = /^\d+\s*(?:[—–:=]|\s-\s)\s*[a-z]/i.test(prose)
+    if (heading || specialization || standaloneCostList) {
+      const list = heading ? prose.slice(heading.index + heading[0].length).replace(/^[\s.:]+/, "") : prose
+      rows.push(...parseAlternateEffectsCostRowsFromProse(list))
+    }
   }
   return rows
 }
@@ -372,7 +378,7 @@ export function enrichSpecializationChoiceOptions(
   let changed = false
   const options = choice.options.map((option) => {
     if (optionHasSpellsKnown(option)) return option
-    const costRows = parseAlternateEffectsCostRowsFromFragment(option.description)
+    const costRows = parseAlternateEffectsCostRowsFromFragment(option.description, true)
     if (!costRows.length) return option
     changed = true
     return {
