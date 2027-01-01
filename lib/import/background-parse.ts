@@ -1,3 +1,4 @@
+import { splitSpellTitles } from "@/lib/import/spell-title-list"
 import {
   normalizeBackgroundAbilityKey,
   parseBackgroundAbilityScoresLine,
@@ -34,8 +35,6 @@ export function parseBackgroundFeatureFromText(fullText: string): ParsedBackgrou
   return null
 }
 
-const SPELL_NAME_SPLIT = /\s*,\s*|\s+and\s+|\s*;\s*/
-
 /**
  * Parse spell names grouped by level from background import text.
  * Returns level keys ("0" = cantrip) → spell names (resolved to IDs later).
@@ -45,8 +44,7 @@ export function parseBackgroundGrantedSpellNames(
 ): { grants_spells: boolean; spells_by_level: Record<string, string[]> } {
   const spells_by_level: Record<string, string[]> = {}
   const addNames = (levelKey: string, chunk: string) => {
-    const names = chunk
-      .split(SPELL_NAME_SPLIT)
+    const names = splitSpellTitles(chunk)
       .map((n) => n.trim().replace(/\*+/g, ""))
       .filter((n) => n.length > 1 && !/^choose\b/i.test(n))
     if (!names.length) return

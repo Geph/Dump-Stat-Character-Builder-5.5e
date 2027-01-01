@@ -2,7 +2,7 @@ import { formatFeatDescription } from "@/lib/compendium/feat-description"
 import { enrichImportedSubclassRows } from "@/lib/compendium/enrich-import-subclasses"
 import { normalizeBackgroundRows } from "@/lib/compendium/normalize-backgrounds"
 import { applyFeatRecommendedClasses } from "@/lib/compendium/phb-feat-recommended-classes"
-import { deleteWhere, insertRows, listRows, upsertByName } from "@/lib/db/repository"
+import { deleteWhere, insertRows, listRows, upsertByName, upsertSubclasses } from "@/lib/db/repository"
 import type { FoundryImportMeta } from "@/lib/import/foundry-types"
 import { stripFoundryMeta, type ImportContentWithFoundryMeta } from "@/lib/import/foundry-manifest"
 import { buildImportReport, type ImportReport } from "@/lib/import/build-import-report"
@@ -85,8 +85,6 @@ import {
   applyUpdateMergesToLanguageRows,
   applyUpdateMergesToNamedRows,
   filterNewResourceRows,
-  findExistingSubclassRow,
-  mergeRowForUpdate,
   shouldMergeClassResources,
 } from "@/lib/import/merge-collision-update"
 
@@ -347,11 +345,7 @@ export async function persistImportedContent(
           return null
         }
         return {
-          name: sc.name,
-          description: sc.description,
-          features: sc.features,
-          new_toggles: sc.new_toggles ?? null,
-          spellcasting: sc.spellcasting ?? null,
+          ...sc,
           source,
           class_id: parent.id,
           class_name: parent.name,
@@ -406,30 +400,12 @@ export async function persistImportedContent(
         }
       })
 
-      const existingSubclasses = await listRows("subclasses")
-      const subclassesToInsert: Record<string, unknown>[] = []
-      for (let index = 0; index < enrichedSubclasses.length; index++) {
-        const sc = enrichedSubclasses[index]!
-        const sourceRow = subclassesWithIds[index]!
-        if (shouldMergeClassResources(sourceRow.class_name, options.updateExistingNames?.class)) {
-          const existing = findExistingSubclassRow(existingSubclasses, sc.name, sourceRow.class_id)
-          if (existing) {
-            await deleteWhere("subclasses", [{ op: "eq", column: "id", value: existing.id }])
-            subclassesToInsert.push(mergeRowForUpdate(existing, sc))
-          } else {
-            subclassesToInsert.push(sc)
-          }
-        } else {
-          await deleteWhere("subclasses", [
-            { op: "eq", column: "name", value: sc.name as string },
-            { op: "eq", column: "source", value: source },
-          ])
-          subclassesToInsert.push(sc)
-        }
-      }
-      await insertRows("subclasses", subclassesToInsert)
-      breakdown.subclasses = subclassesToInsert.length
-      totalImported += subclassesToInsert.length
+      const mergeClassIds = new Set(subclassesWithIds
+        .filter(row => shouldMergeClassResources(row.class_name, options.updateExistingNames?.class))
+        .map(row => row.class_id))
+      await upsertSubclasses(enrichedSubclasses, mergeClassIds)
+      breakdown.subclasses = enrichedSubclasses.length
+      totalImported += enrichedSubclasses.length
 
       const gatedResourceRows: Record<string, unknown>[] = []
       for (let index = 0; index < enrichedSubclasses.length; index++) {

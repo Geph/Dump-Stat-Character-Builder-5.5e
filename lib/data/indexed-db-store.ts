@@ -9,6 +9,7 @@ import {
 import { attachClassResourcesToClass } from "@/lib/compendium/resolve-class-resources"
 import { unionSpellClassNames } from "@/lib/import/class-spell-lists"
 import { mergeSpellRowForPersist } from "@/lib/import/merge-spell-persist"
+import { prepareSubclassUpserts } from "@/lib/import/subclass-upsert"
 
 const DB_NAME = "dump-stat"
 /** Bump when COMPENDIUM_TABLES or app stores gain a new store (v6: parties + character_snapshots). */
@@ -140,6 +141,35 @@ async function putRows(storeName: StoreName, rows: Record<string, unknown>[]): P
   })
 }
 
+export async function upsertSubclasses(
+  rows: Record<string, unknown>[],
+  mergeClassIds?: ReadonlySet<string>,
+): Promise<Record<string, unknown>[]> {
+  if (!rows.length) return []
+  const db = await openDb()
+  return new Promise((resolve, reject) => {
+    const saved: Record<string, unknown>[] = []
+    const tx = db.transaction("subclasses", "readwrite")
+    const store = tx.objectStore("subclasses")
+    const request = store.getAll()
+    request.onsuccess = () => {
+      try {
+        const now = new Date().toISOString()
+        for (const { row } of prepareSubclassUpserts(request.result, rows, newId, mergeClassIds)) {
+          const updated = { ...row, created_at: row.created_at ?? now, updated_at: now }
+          store.put(updated)
+          saved.push(updated)
+        }
+      } catch (error) {
+        tx.abort()
+        reject(error)
+      }
+    }
+    tx.oncomplete = () => resolve(saved)
+    tx.onabort = () => reject(tx.error ?? new Error("Subclass update aborted"))
+  })
+}
+
 async function deleteRow(storeName: StoreName, id: string): Promise<void> {
   const db = await openDb()
   return new Promise((resolve, reject) => {
@@ -238,6 +268,7 @@ async function upsertByName(
   storeName: CompendiumTable,
   rows: Record<string, unknown>[],
 ): Promise<Record<string, unknown>[]> {
+  if (storeName === "subclasses") return upsertSubclasses(rows)
   const existing = await getAllFromStore(storeName)
   const byName = new Map(existing.map((r) => [String(r.name), r]))
   const saved: Record<string, unknown>[] = []

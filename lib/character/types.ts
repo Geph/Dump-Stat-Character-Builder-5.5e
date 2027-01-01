@@ -87,6 +87,7 @@ export type SaveBonus = {
   governingAbility?: AbilityScoreKey
   /** Extra bonus from self-affecting auras (e.g. Aura of Protection). */
   auraBonus?: number
+  auraContributions?: import("@/lib/character/stat-contributions").StatContribution[]
 }
 
 export type DerivedSpellcastingEntry = {

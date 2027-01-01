@@ -8,6 +8,7 @@ import { isCompendiumTable } from "./tables"
 import { fillEmptySpellWriteup, fillEmptySpellWriteups } from "@/lib/compendium/fill-spell-writeup-from-srd"
 import { unionSpellClassNames } from "@/lib/import/class-spell-lists"
 import { mergeSpellRowForPersist } from "@/lib/import/merge-spell-persist"
+import { prepareSubclassUpserts } from "@/lib/import/subclass-upsert"
 
 export type Filter =
   | { op: "eq"; column: string; value: unknown }
@@ -102,6 +103,26 @@ export async function insertRows(table: ResolvableTable, rows: Record<string, un
   return payload.map(serializeRow)
 }
 
+export async function upsertSubclasses(rows: Record<string, unknown>[], mergeClassIds?: ReadonlySet<string>) {
+  if (!rows.length) return
+  const parentIds = [...new Set(rows.map(row => String(row.class_id)))].sort()
+  await getDb().transaction(async tx => {
+    // Serialize imports for each parent even when no subclass exists yet.
+    await tx.select({ id: schema.classes.id }).from(schema.classes)
+      .where(inArray(schema.classes.id, parentIds)).orderBy(schema.classes.id).for("update")
+    const stored = await tx.select().from(schema.subclasses)
+      .where(inArray(schema.subclasses.class_id, parentIds)).for("update")
+    for (const { row, insert } of prepareSubclassUpserts(stored, rows, randomUUID, mergeClassIds)) {
+      if (insert) {
+        await tx.insert(schema.subclasses).values(row as typeof schema.subclasses.$inferInsert)
+      } else {
+        const { id, created_at: _created, ...fields } = row
+        await tx.update(schema.subclasses).set(fields).where(eq(schema.subclasses.id, String(id)))
+      }
+    }
+  })
+}
+
 export async function updateRowById(
   table: ResolvableTable,
   id: string,
@@ -136,6 +157,7 @@ export async function clearTable(table: ResolvableTable) {
 
 export async function upsertByName(table: CompendiumTable, rows: Record<string, unknown>[]) {
   if (!isCompendiumTable(table)) throw new Error(`Upsert by name not supported for ${table}`)
+  if (table === "subclasses") return upsertSubclasses(rows)
   const t = getTable(table) as (typeof schema.tableMap)[CompendiumTable]
   const db = getDb()
   for (const row of rows) {

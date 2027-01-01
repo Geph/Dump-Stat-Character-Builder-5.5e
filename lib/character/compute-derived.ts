@@ -118,6 +118,8 @@ import { resolveSpellcastingAbilityKey } from "@/lib/compendium/spell-slots"
 import { resolveSkillAbility } from "@/lib/character/skill-ability-overrides"
 import { collectGrantedSpellCastProfiles } from "@/lib/character/free-cast-spells"
 import { weaponSpellBuffRollBonuses } from "@/lib/character/weapon-spell-buff"
+import { readModifierSource } from "@/lib/character/tag-modifier-source"
+import type { StatContribution } from "@/lib/character/stat-contributions"
 
 const SKILL_ROWS: { name: string; ability: AbilityScoreKey }[] = [
   { name: "Acrobatics", ability: "dexterity" },
@@ -609,16 +611,23 @@ function buildSaveBonuses(
   aggregated: AggregatedCharacteristics,
   characterLevel: number,
 ): SaveBonus[] {
-  let auraBonus = 0
+  const auraContributions: StatContribution[] = []
   for (const aura of aggregated.auras) {
     if (aura.affectsSelf === false) continue
     if (!aura.saveBonusConfig) continue
-    auraBonus += computeRollBonusAmount(aura.saveBonusConfig, {
+    const amount = computeRollBonusAmount(aura.saveBonusConfig, {
       proficiencyBonus,
       abilityMods,
       characterLevel,
     })
+    if (amount) {
+      const source = readModifierSource(aura) ?? {
+        sourceType: "feature", source: "Aura", label: aura.label ?? "Aura save bonus",
+      }
+      auraContributions.push({ ...source, amount })
+    }
   }
+  const auraBonus = auraContributions.reduce((sum, contribution) => sum + contribution.amount, 0)
 
   return ABILITY_SCORE_KEYS.map((ability) => {
     const label = ability.charAt(0).toUpperCase() + ability.slice(1)
@@ -636,6 +645,7 @@ function buildSaveBonuses(
       proficient,
       governingAbility: governingAbility !== ability ? governingAbility : undefined,
       auraBonus: auraBonus !== 0 ? auraBonus : undefined,
+      auraContributions: auraContributions.length ? auraContributions : undefined,
       bonus: abilityPart + profPart + auraBonus,
     }
   })

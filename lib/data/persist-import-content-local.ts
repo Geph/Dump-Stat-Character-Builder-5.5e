@@ -1,5 +1,5 @@
 import { invalidateBuilderCompendiumCache } from "@/lib/data/builder-compendium-cache"
-import { upsertByName as upsertByNameLocal } from "@/lib/data/indexed-db-store"
+import { upsertByName as upsertByNameLocal, upsertSubclasses } from "@/lib/data/indexed-db-store"
 import { resolveAbilityAttachmentRow } from "@/lib/import/resolve-ability-attachment"
 import { mergeSharedAbilityRows } from "@/lib/import/merge-shared-ability-rows"
 import { formatFeatDescription } from "@/lib/compendium/feat-description"
@@ -51,8 +51,6 @@ import {
   applyUpdateMergesToLanguageRows,
   applyUpdateMergesToNamedRows,
   filterNewResourceRows,
-  findExistingSubclassRow,
-  mergeRowForUpdate,
   shouldMergeClassResources,
 } from "@/lib/import/merge-collision-update"
 import { spellRowsToUpsertForClassLists } from "@/lib/import/merge-spell-persist"
@@ -352,9 +350,7 @@ async function persistImportedContentLocalBody(
           return null
         }
         return {
-          name: sc.name,
-          description: sc.description,
-          features: sc.features,
+          ...sc,
           source,
           class_id: parent.id,
           class_name: parent.name,
@@ -409,30 +405,12 @@ async function persistImportedContentLocalBody(
         }
       })
 
-      const existingSubclasses = await listRowsLocal("subclasses")
-      const subclassesToInsert: Record<string, unknown>[] = []
-      for (let index = 0; index < enrichedSubclasses.length; index++) {
-        const sc = enrichedSubclasses[index]!
-        const sourceRow = subclassesWithIds[index]!
-        if (shouldMergeClassResources(sourceRow.class_name, options.updateExistingNames?.class)) {
-          const existing = findExistingSubclassRow(existingSubclasses, sc.name, sourceRow.class_id)
-          if (existing) {
-            await deleteWhereLocal("subclasses", [{ op: "eq", column: "id", value: existing.id }])
-            subclassesToInsert.push(mergeRowForUpdate(existing, sc))
-          } else {
-            subclassesToInsert.push(sc)
-          }
-        } else {
-          await deleteWhereLocal("subclasses", [
-            { op: "eq", column: "name", value: sc.name as string },
-            { op: "eq", column: "source", value: source },
-          ])
-          subclassesToInsert.push(sc)
-        }
-      }
-      await insertRowsLocal("subclasses", subclassesToInsert)
-      breakdown.subclasses = subclassesToInsert.length
-      totalImported += subclassesToInsert.length
+      const mergeClassIds = new Set(subclassesWithIds
+        .filter(row => shouldMergeClassResources(row.class_name, options.updateExistingNames?.class))
+        .map(row => row.class_id))
+      await upsertSubclasses(enrichedSubclasses, mergeClassIds)
+      breakdown.subclasses = enrichedSubclasses.length
+      totalImported += enrichedSubclasses.length
     }
   }
 

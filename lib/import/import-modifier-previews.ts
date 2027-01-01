@@ -112,6 +112,12 @@ function collectUnmatchedFromFeature(
   })
 }
 
+function subclassCastingNote(subclass: NonNullable<ImportContent["subclasses"]>[number], feature: FeatureCarrier) {
+  if (/^spellcasting$/i.test(feature.name.trim()) && subclass.spellcasting?.caster_progression) {
+    return "Spell slots use the subclass spellcasting progression. See the feature for preparation and casting rules."
+  }
+}
+
 /** Features with no auto-wired linked modifiers after enrichment. */
 export function collectUnmatchedModifierFeatures(
   content: ImportContent,
@@ -126,6 +132,7 @@ export function collectUnmatchedModifierFeatures(
 
   for (const subclass of content.subclasses ?? []) {
     for (const feature of subclass.features ?? []) {
+      if (subclassCastingNote(subclass, feature as FeatureCarrier)) continue
       collectUnmatchedFromFeature(
         `Subclass: ${subclass.name} (${subclass.class_name})`,
         feature as unknown as Feature,
@@ -260,6 +267,7 @@ function pushReviewRow(
   sourceLabel: string,
   feature: FeatureCarrier,
   previews: ImportModifierPreviewEntry[],
+  structuralNote?: string,
 ): void {
   const wiredByStructure = featureHasLinkedModifiers(feature) || featureHasChoicePool(feature)
   if (previews.length > 0 || wiredByStructure) {
@@ -289,7 +297,7 @@ function pushReviewRow(
     })
     return
   }
-  if (isStructuralOrNarrativeFeature(feature)) {
+  if (structuralNote || isStructuralOrNarrativeFeature(feature)) {
     rows.push({
       id: reviewRowId(sourceLabel, feature.name, feature.level),
       sourceLabel,
@@ -297,7 +305,7 @@ function pushReviewRow(
       featureLevel: feature.level,
       status: "structural",
       modifiers: [],
-      note: "Structural / narrative — no common modifiers expected (subclass pick, placeholder, or sheet-side transformation).",
+      note: structuralNote ?? "Structural / narrative — no common modifiers expected (subclass pick, placeholder, or sheet-side transformation).",
     })
     return
   }
@@ -324,7 +332,7 @@ export function collectImportModifierReview(content: ImportContent): ImportModif
   for (const subclass of content.subclasses ?? []) {
     for (const feature of (subclass.features ?? []) as FeatureCarrier[]) {
       const label = `Subclass: ${subclass.name} (${subclass.class_name})`
-      pushReviewRow(rows, label, feature, previewFromFeature(label, feature))
+      pushReviewRow(rows, label, feature, previewFromFeature(label, feature), subclassCastingNote(subclass, feature))
     }
   }
 

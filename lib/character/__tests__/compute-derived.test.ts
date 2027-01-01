@@ -18,6 +18,9 @@ import {
 import type { Equipment, Feat } from "@/lib/types"
 import type { LinkedModifierInstance } from "@/lib/compendium/linked-modifiers"
 import type { CharacteristicModifier } from "@/lib/compendium/characteristic-modifiers"
+import { prepareMagicItemsForSeed } from "@/lib/compendium/enrich-srd-magic-items"
+import { getDerivedCharacterBreakdowns } from "@/lib/character/get-derived-breakdowns"
+import magicItemSeed from "@/lib/srd/seed-data/magic-items.json"
 
 function makeLinked(chars: CharacteristicModifier[]): LinkedModifierInstance[] {
   return [
@@ -354,34 +357,42 @@ describe("computeDerivedCharacter", () => {
     expect(withMagic.armorClass).toBe(withoutMagic.armorClass + 1)
   })
 
-  it("does not apply attuned magic item effects without attunement", () => {
+  it.each([
+    { attuned: [] },
+    { attuned: ["Ring of Protection"] },
+    { attuned: ["Cloak of Protection"] },
+    { attuned: ["Ring of Protection", "Cloak of Protection"] },
+  ])("applies seeded protection bonuses for $attuned", ({ attuned }) => {
     const base = fighterArcheryBackgroundFixture()
-    const ringOfProtection = {
-      id: "ring-protection",
-      name: "Ring of Protection",
-      category: "Adventuring Gear",
-      magic_item_category: "Ring",
-      rarity: "Rare",
-      requires_attunement: true,
-      magic_effects: makeLinked([
-        { id: "ring_ac", type: "ac", mode: "flat_bonus", flatBonus: 1 },
-      ]),
-      icon: null,
-      source: "SRD",
-      creator_url: null,
-      created_at: "",
-    } as unknown as Equipment
-    const unattuned = computeDerivedCharacter({
+    const seedRows = magicItemSeed.filter((row) =>
+      ["Ring of Protection", "Cloak of Protection"].includes(row.name),
+    ) as Parameters<typeof prepareMagicItemsForSeed>[0]
+    const items = prepareMagicItemsForSeed(seedRows, new Map()).map(
+      (row) => ({ ...row, id: row.name }) as Equipment,
+    )
+    expect(items).toHaveLength(2)
+    const armored = {
       ...base,
-      equipment: [...base.equipment, ringOfProtection],
-    })
-    const attuned = computeDerivedCharacter({
-      ...base,
-      equipment: [...base.equipment, ringOfProtection],
-      attunedItemIds: [ringOfProtection.id],
-    })
-
-    expect(attuned.armorClass).toBe(unattuned.armorClass + 1)
+      equipment: [chainMailEquipment, shieldEquipment],
+      equippedArmorId: chainMailEquipment.id,
+      equippedShieldId: shieldEquipment.id,
+    }
+    const baseline = computeDerivedCharacter(armored)
+    const inputs = { ...armored, equipment: [...armored.equipment, ...items], attunedItemIds: attuned }
+    const derived = computeDerivedCharacter(inputs)
+    const breakdowns = getDerivedCharacterBreakdowns(inputs)
+    expect(baseline.armorClass).toBe(18)
+    expect(derived.armorClass).toBe(18 + attuned.length)
+    expect(derived.saves).toHaveLength(6)
+    for (const [i, save] of derived.saves.entries()) {
+      expect(save.bonus).toBe(baseline.saves[i].bonus + attuned.length)
+      const lines = breakdowns[`save:${save.ability}`] ?? []
+      const itemLines = lines.filter((line) => line.sourceType === "item")
+      expect(itemLines).toHaveLength(attuned.length)
+      for (const source of attuned) {
+        expect(itemLines).toContainEqual(expect.objectContaining({ source, amount: 1 }))
+      }
+    }
   })
 })
 

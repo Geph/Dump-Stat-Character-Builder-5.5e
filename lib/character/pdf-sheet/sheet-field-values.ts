@@ -144,7 +144,7 @@ export function buildSheetFieldValues(input: SheetPdfCharacterInput): SheetField
   }
 
   for (const save of derived.saves) {
-    set(`save.${save.ability}.bonus`, signed(save.bonus + (save.auraBonus ?? 0)))
+    set(`save.${save.ability}.bonus`, signed(save.bonus))
     set(`save.${save.ability}.proficient`, save.proficient)
   }
 

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import srdSpells from "@/lib/srd/seed-data/spells.json"
 import {
   isSubclassSpellTableFeature,
   parseSubclassSpellTable,
@@ -14,6 +15,17 @@ const SAMPLE_CATALOG = [
 ]
 
 describe("parseSubclassSpellTable", () => {
+  it("keeps conjunctions inside spell titles and splits between titles", () => {
+    const compoundNames = srdSpells.map((spell) => spell.name).filter((name) => /\b(?:and|or)\b/i.test(name))
+    const parsed = parseSubclassSpellTable(`3\t${compoundNames.join(", ")}, Detect Good and Evil and Bless`)
+    expect(parsed?.allSpellNames).toEqual([...compoundNames, "Detect Good and Evil", "Bless"])
+  })
+
+  it("preserves custom titles containing 'or' and independent entries in the same table cell", () => {
+    const parsed = parseSubclassSpellTable("3\tBless; Feast or Famine, Cure Wounds")
+    expect(parsed?.allSpellNames).toEqual(["Bless", "Feast or Famine", "Cure Wounds"])
+  })
+
   it("parses plain-text tab-separated domain spell tables", () => {
     const description = `Mind Domain Spells
 Cleric Level 	Prepared Spells

@@ -253,6 +253,8 @@ selected. Not now / closing the dialog remembers the visit; the Seed Example
 Content menu remains available. Imports run sequentially, report each creator's
 result, and let failed creators retry without repeating successful ones.
 
+Reseeding SRD or reimporting a subclass updates its existing record. Its parent class, source, and name identify it, so saved characters keep their subclass selections and different classes can have subclasses with the same name. When reimporting subclasses through BYO, use the same import source label as before. That label identifies the subclass even when the JSON carries its own source.
+
 Unchecking SRD and applying removes only exact SRD-source compendium rows, after
 selected packs finish (packs may include SRD spell dependencies). Closing or
 Not now does not remove anything. Other unchecked creators are unchanged.

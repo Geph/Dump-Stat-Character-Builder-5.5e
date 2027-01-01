@@ -19,6 +19,7 @@ import {
   isIndexedDbEmpty,
   putRows,
   upsertByName,
+  upsertSubclasses,
 } from "./indexed-db-store"
 import { shouldAssignBundledCardArt } from "@/lib/site-settings/app-presentation-mode"
 import { isSrdContentRemoved, setSrdContentRemoved } from "@/lib/site-settings/srd-content"
@@ -155,30 +156,14 @@ async function ensureBundledSrdFresh(): Promise<void> {
     new Map([...classIdMap.entries()].map(([name, id]) => [id, name])),
     spellCatalog,
   )
-  for (const source of LEGACY_SRD_SOURCES) {
-    const existing = await getAllFromStore("subclasses")
-    for (const row of existing) {
-      if (row.source === source) {
-        await deleteIndexedDbRow("subclasses", row.id as string)
-      }
-    }
-  }
-  await putRows(
-    "subclasses",
-    subclassesWithIds.map((row) => ({
-      ...row,
-      id: crypto.randomUUID(),
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    })),
-  )
+  await upsertSubclasses(subclassesWithIds)
 
   writeStoredSrdVersion(manifest.version)
   writeStoredSpellCardArtVersion(BUNDLED_SPELL_CARD_ART_VERSION)
 }
 
 export async function seedLocalSrd(): Promise<LocalSeedResult> {
-  const { classes, subclasses, species, backgrounds, spells, feats, tools, manifest } =
+  const { classes, subclasses, species, backgrounds, spells, feats, languages, tools, manifest } =
     getSrdSeedData()
 
   await upsertByName("classes", enrichSrdClassList(withSrdCreatorUrlList(classes as unknown as Record<string, unknown>[])))
@@ -209,24 +194,12 @@ export async function seedLocalSrd(): Promise<LocalSeedResult> {
     new Map([...classIdMap.entries()].map(([name, id]) => [id, name])),
     spellCatalog,
   )
-  for (const source of LEGACY_SRD_SOURCES) {
-    const existing = await getAllFromStore("subclasses")
-    for (const row of existing) {
-      if (row.source === source) {
-        await deleteIndexedDbRow("subclasses", row.id as string)
-      }
-    }
-  }
-  await putRows("subclasses", subclassesWithIds.map((row) => ({
-    ...row,
-    id: crypto.randomUUID(),
-    created_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
-  })))
+  await upsertSubclasses(subclassesWithIds)
 
   await seedClassResources(classIdMap)
 
   await upsertByName("species", enrichSrdSpeciesList(withSrdCreatorUrlList(species)))
+  await upsertByName("languages", withSrdCreatorUrlList(languages))
   await upsertByName("backgrounds", normalizeBackgroundRows(withSrdCreatorUrlList(backgrounds) as { name: string; ability_bonuses?: unknown; feat_granted?: string | null; source?: string | null }[]))
   await upsertByName("feats", enrichSrdFeatList(withSrdCreatorUrlList(feats as unknown as Record<string, unknown>[])))
   await upsertByName("tools", enrichSrdToolList(withSrdCreatorUrlList(tools as unknown as Record<string, unknown>[])))
