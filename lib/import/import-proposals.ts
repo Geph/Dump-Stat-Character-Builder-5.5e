@@ -1,4 +1,5 @@
 import { usesConfigForProgressionColumn } from "@/lib/import/parse-class-progression-table"
+import { customAbilityIdentity } from "@/lib/compendium/custom-ability-identity"
 import { parseClassProgressionTable } from "@/lib/import/parse-class-progression-table"
 import type { CompanionStatBlockTemplate } from "@/lib/character/companion-stat-block"
 import { isCompanionStatBlockFeature } from "@/lib/character/companion-recognition"
@@ -101,6 +102,10 @@ type AiProposalResource = {
 }
 
 type AiProposalAbility = {
+  source?: string | null
+  parent_class_name?: string | null
+  attached_to_type?: string | null
+  attached_to_id?: string | null
   proposal_id?: string
   name: string
   definition?: string
@@ -140,10 +145,6 @@ function slugId(value: string): string {
 
 function resourceProposalId(className: string, resourceKey: string): string {
   return `resource:${slugId(className)}:${slugId(resourceKey)}`
-}
-
-function abilityProposalId(name: string, sourceName: string | null): string {
-  return `ability:${slugId(sourceName ?? "standalone")}:${slugId(name)}`
 }
 
 function defaultResourceDefinition(name: string, className: string): string {
@@ -312,8 +313,13 @@ function pushAbility(
   seen: Set<string>,
   ability: Omit<ImportProposalCustomAbility, "id"> & { id?: string },
 ) {
-  const id = ability.id ?? abilityProposalId(ability.name, ability.sourceName)
-  if (seen.has(id)) return
+  const identity = customAbilityIdentity({
+    ...ability.originalRow, name: ability.name, source_type: ability.sourceType,
+    source_name: ability.sourceName, ability_role: ability.abilityRole,
+  })
+  if (seen.has(identity)) return
+  seen.add(identity)
+  const id = ability.id && !seen.has(ability.id) ? ability.id : `ability:${identity}`
   seen.add(id)
   list.push({ ...ability, id })
 }
@@ -352,6 +358,8 @@ function collectFromAiProposals(content: ImportContent): ImportProposalSet {
   for (const ability of raw?.custom_abilities ?? []) {
     // Class-feature shells (discipline picks, talent grants, innate spells) stay on the class.
     if (isPsionClassFeatureShell(ability.name)) continue
+    const owner = { source: ability.source, parent_class_name: ability.parent_class_name,
+      attached_to_type: ability.attached_to_type, attached_to_id: ability.attached_to_id }
 
     if (
       (ability.ability_role === "knack" || /\bknack/i.test(ability.choices?.category ?? "")) &&
@@ -363,6 +371,7 @@ function collectFromAiProposals(content: ImportContent): ImportProposalSet {
             ? `ability:${slugId(ability.proposal_id)}:${slugId(option.name)}`
             : undefined,
           name: option.name,
+          originalRow: owner,
           definition:
             ability.definition?.trim() ||
             `${option.name} knack for ${ability.source_name ?? "this class"}.`,
@@ -392,6 +401,7 @@ function collectFromAiProposals(content: ImportContent): ImportProposalSet {
           definition:
             ability.definition?.trim() ||
             `${option.name} upgrade for ${ability.source_name ?? "this class"}.`,
+          originalRow: owner,
           description: option.description,
           prerequisite: option.prerequisite ?? ability.prerequisite ?? null,
           repeatable: option.repeatable ?? ability.repeatable ?? false,
@@ -419,6 +429,7 @@ function collectFromAiProposals(content: ImportContent): ImportProposalSet {
           definition:
             ability.definition?.trim() ||
             `${option.name} bomb formula for ${ability.source_name ?? "this class"}.`,
+          originalRow: owner,
           description: option.description,
           prerequisite: option.prerequisite ?? ability.prerequisite ?? null,
           repeatable: option.repeatable ?? ability.repeatable ?? false,
@@ -445,6 +456,7 @@ function collectFromAiProposals(content: ImportContent): ImportProposalSet {
           definition:
             ability.definition?.trim() ||
             `${option.name} discovery for ${ability.source_name ?? "this class"}.`,
+          originalRow: owner,
           description: option.description,
           prerequisite: option.prerequisite ?? ability.prerequisite ?? null,
           repeatable: option.repeatable ?? ability.repeatable ?? false,
@@ -708,6 +720,8 @@ function collectBattleMasterManeuverFeatures(
     if (!isBattleMasterManeuverLikeFeature(ability)) continue
     const resourceKey = maneuverResourceKey(ability)
     pushAbility(into.customAbilities, seenAbilities, {
+      originalRow: { ...ability },
+      abilityRole: ability.ability_role,
       name: ability.name,
       definition: maneuverDefinition(ability.name, ability.source_name ?? "this class", resourceKey),
       description: ability.description,

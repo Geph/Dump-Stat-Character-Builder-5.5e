@@ -31,13 +31,58 @@ Dump Stat supports six compendium import paths:
 | Method | Input | AI? | Best for |
 |--------|--------|-----|----------|
 | **SRD seed** | Button / `POST /api/seed` | No | Official SRD baseline |
-| **Dump Stat JSON** | `.json` file or pasted JSON | No | Homebrew with full `linkedModifiers`, repeatable imports |
+| **Dump Stat JSON** | One or more files, or pasted JSON | No | Class bundles, mechanics-only wiring packs, single items and section exports |
 | **Foundry VTT JSON** | `dnd5e` item/NPC/pack export (file or pasted) | No | Migrating items, feats, spells, classes, and creatures from Foundry |
 | **Text import** | Pasted plain text + optional content hint | Optional server AI or BYO LLM | UA PDFs, website copy-paste, copied stat blocks |
 | **Images from URL** | Directory or page URL + Images from URL hint | Optional server AI or BYO LLM | Card art mapping without rewriting rules |
 | **PDF import** | Uploaded PDF (+ optional page range) | Optional server AI | Same as text; also accepts JSON export files (no AI) |
 
 AI is used **only** for compendium import (PDF upload and optional server-side text extraction). The builder, sheet, SRD seed, Foundry import, Dump Stat JSON bundles, and BYO LLM clipboard workflow do not call AI APIs.
+
+## Importing structured files
+
+Custom abilities with the same name can belong to different publishers, classes, subclasses,
+or roles. Imports use the owner and role to find the existing ability and retain its ID.
+If an earlier seed replaced an ability, open **Load Example Content** on GitHub Pages
+or **Seed Example Content** on a hosted installation. Reload the affected publisher packs
+to restore their missing entries. A previously lost entry receives a
+new ID. When two publishers offer equally eligible abilities, the builder shows the publisher
+beside each option and saves the chosen entry. Older name-only picks use the owning
+class or subclass. If the name still has multiple matches, reselect the intended ability.
+
+Open **Import → Import JSON** to drop files together or paste JSON. A preview lists new
+entries, existing matches, and items that need a decision. Review a conflicting
+entry before replacing it. If the library changes after the preview, refresh
+the preview and check the decisions again. Native files apply together in a
+single transaction on GitHub Pages and on hosted installations.
+When a file includes fields the hosted database cannot store, the preview
+names them and asks whether to omit them. Cancel to retain the complete file.
+
+In **Content Compendium → Classes**, open a class and choose **Export class with
+dependencies** for a full-content transfer. This file includes the class, its
+subclasses, resources, and referenced compendium entries. File-local references
+are rebound to destination IDs during import. Existing single-item and section
+exports are still accepted. For Foundry documents or extracted JSON, submit
+files of the same kind together and use the existing content and modifier
+review. PDF and BYO LLM extraction are available separately.
+
+### Sharing wiring for a class
+
+Open the class in the compendium, expand **Export wiring pack**, and enter the
+book version if known. **Preview wiring export** shows the number of mechanics
+and any omitted settings. **Download wiring pack** saves a versioned
+`dump-stat-wiring-pack` JSON file containing names for matching and supported
+mechanical settings. Descriptions, artwork, character records, and unsupported
+settings are excluded. Use the full class export for a personal content transfer.
+Supported settings include built-in modifier links, feature choices, resource
+and spellcasting progressions, class save DCs, sheet toggle declarations, and
+psionic augment costs. The export preview identifies settings outside this format.
+
+Recipients can import a wiring pack after importing their own source, or drop it
+together with a native class bundle. Review the class, source, subclass, feature
+level, and name matches. Missing entries can be skipped. Local wiring differences
+require a choice before the changes apply. A repeat import of the same settings
+leaves existing wiring in place.
 
 ## Extraction modes
 
@@ -172,7 +217,7 @@ On the app: **Import → Import tips → Import order** lists workflows for spel
 **General rules**
 
 1. **SRD spells** — If your compendium is SRD-seeded, standard spells (e.g. *Fireball*, *Burning Hands*) do not need a separate import; only import homebrew spell JSON for third-party names.
-2. **One batch or sequential** — Either paste a **JSON array** of import objects (order flexible — libraries are auto-sorted ahead of the class chapter), or run separate imports in the same order (earlier files persist to the compendium before later ones wire references).
+2. **One batch or sequential** — Drop the related JSON files together or paste an array of import objects. Libraries are sorted ahead of the class chapter. If two extracted files give different definitions for the same entry, choose the version by filename in the preview. You can also import the libraries first and the class in a later session.
 3. **Class + subclasses together** — Use content type **Class + subclasses**. An empty `subclasses[]` means no archetypes in the builder. Use **Subclasses only** only for add-ons when the parent class is already imported.
 4. **Set a source label** — Use the compendium source label field (e.g. `Kibbles Witch`) so you can filter and re-import safely.
 

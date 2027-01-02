@@ -34,6 +34,7 @@ import { formatRollBonusSummary } from "@/lib/compendium/roll-bonus-config"
 import { modifierLimitationsMet } from "@/lib/compendium/modifier-limitations"
 import { migrateFeatureOptionPickers } from "@/lib/compendium/feature-option-choice-migration"
 import { resolveSubclassUnlockLevel } from "@/lib/builder/choices"
+import { abilityPickScope } from "@/lib/builder/picked-custom-abilities"
 import type { CharacterBuildInputs } from "@/lib/character/types"
 import { readModifierSource } from "@/lib/character/tag-modifier-source"
 import { groupFeatWeaponBadges } from "@/lib/compendium/feat-weapon-badges"
@@ -659,11 +660,10 @@ export function buildWeaponSheetContext(
     inputs.subclassByClassId,
     inputs.classAddOrder ?? [],
   )
-  const classResourceDieSides = buildClassResourceDieSidesMap(
-    attachClassDetails(classRows, inputs.classes, inputs.subclasses),
-  )
+  const classDetails = attachClassDetails(classRows, inputs.classes, inputs.subclasses)
+  const classResourceDieSides = buildClassResourceDieSidesMap(classDetails)
 
-  const masteryCatalogEntries = weaponMasteryCatalogEntriesFromAbilities(inputs.customAbilities)
+  const masteryCatalogEntries = weaponMasteryCatalogEntriesFromAbilities(inputs.customAbilities, classDetails.map(abilityPickScope))
   const masteryName = getWeaponMastery(weapon)
   const masteryDescription = masteryName
     ? describeWeaponMastery(masteryName, masteryCatalogEntries)

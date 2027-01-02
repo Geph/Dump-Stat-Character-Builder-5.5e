@@ -6,7 +6,7 @@ import { describeWeaponProperty, describeWeaponRange } from "@/lib/compendium/we
 import { buildWeaponSheetContext } from "@/lib/compendium/weapon-sheet-context"
 import { CUSTOM_FEAT_MODIFIER_PRESETS } from "@/lib/compendium/custom-feat-modifier-presets"
 import type { CharacterBuildInputs } from "@/lib/character/types"
-import type { Equipment } from "@/lib/types"
+import type { CustomAbility, Equipment } from "@/lib/types"
 
 describe("weapon property reference", () => {
   it("describes reach and range text", () => {
@@ -92,6 +92,16 @@ describe("buildWeaponSheetContext", () => {
     primaryClassId: "fighter",
     classAddOrder: ["fighter"],
   } as unknown as CharacterBuildInputs
+
+  it("uses the character's class when displaying a homebrew property shared by several classes", () => {
+    const customAbilities = ["Fighter", "Dancer", "Generic"].map(owner => ({
+      id: owner, name: "Shift", ability_role: "weapon_mastery", description: owner + " rule",
+      attached_to_type: owner === "Generic" ? null : "class",
+      attached_to_id: owner === "Generic" ? null : owner.toLowerCase(),
+    }) as CustomAbility)
+    const context = buildWeaponSheetContext({...mace, mastery: "Shift"}, {...baseInputs, customAbilities}, [])
+    expect(context.masteryDescription).toBe("Fighter rule")
+  })
 
   it("shows only the conditional badge for a legacy duplicate, retaining independent damage", () => {
     const damage = { id: "mod_import_damage", type: "damage_roll_modifiers" as const, label: "Extra 2d8 damage", entries: [{ bonus: 0, target: "all", customTarget: "2d8" }] }

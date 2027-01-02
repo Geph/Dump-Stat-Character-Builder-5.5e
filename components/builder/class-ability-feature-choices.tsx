@@ -3,6 +3,7 @@
 import { MultiSelectChoices } from "@/components/builder/multi-select-choices"
 import { WeaponMasteryChoices } from "@/components/builder/weapon-mastery-choices"
 import { resolveFeatureChoiceOptions } from "@/lib/builder/aggregate-psionic-talents"
+import { abilityPickLabels, abilityPickNamesMatch, resolveAbilityChoice } from "@/lib/builder/ability-choice-resolution"
 import type { ClassAbilityFeatureEntry } from "@/lib/builder/class-ability-step"
 import { featureChoiceKey, getTakenSkills, type SkillPickSource } from "@/lib/builder/choices"
 import { choicePoolHint } from "@/lib/builder/choice-pool-noun"
@@ -36,7 +37,7 @@ type Props = {
   skillPickerLayout: "visual" | "compact" | "default"
   compactPickerLayout: "compact" | "default"
   customSkillIconByName?: Record<string, string>
-  weaponMasteryDescriptions?: Record<string, string>
+  weaponMasteryDescriptionsByClass?: Record<string, Record<string, string>>
   cardViewMode?: "dense" | "cinematic"
   featureChoiceCountBonuses?: FeatureChoiceCountBonusCharacteristic[]
   featureChoiceOptionGrants?: FeatureChoiceOptionGrantCharacteristic[]
@@ -104,13 +105,6 @@ function choiceHint(
   return { hint: feature.choices?.category }
 }
 
-function namesMatchLoose(a: string, b: string): boolean {
-  const left = a.trim().toLowerCase().replace(/\s+/g, " ")
-  const right = b.trim().toLowerCase().replace(/\s+/g, " ")
-  if (!left || !right) return false
-  return left === right || left.includes(right) || right.includes(left)
-}
-
 export function ClassAbilityFeatureChoices({
   abilityScores,
   proficientSkills,
@@ -127,7 +121,7 @@ export function ClassAbilityFeatureChoices({
   skillPickerLayout,
   compactPickerLayout,
   customSkillIconByName,
-  weaponMasteryDescriptions,
+  weaponMasteryDescriptionsByClass,
   cardViewMode = "cinematic",
   featureChoiceCountBonuses,
   featureChoiceOptionGrants,
@@ -141,20 +135,19 @@ export function ClassAbilityFeatureChoices({
       {entries.map((entry) => {
         const { feature, classId, className, classLevel, subclassName } = entry
         const key = featureChoiceKey(classId, feature.name, feature.level)
+        const scope = {classNames: [className], classIds: [classId], subclassName, subclassId: entry.subclassId, source: entry.publisher}
         const choiceOptions = resolveFeatureChoiceOptions(feature, {
+          ...scope,
           abilityScores,
           proficientSkills: proficientSkills ?? [...getTakenSkills(skillPickSources)],
           proficientTools,
           knownLanguages,
           customAbilities,
           featureChoicePicks: { ...featureChoicePicks, ...(additionalChoicePicks ?? {}) },
-          classNames: [className],
-          classIds: [classId],
           classLevel,
           equipmentCatalog: equipment,
           classWeaponProficiencies: entry.weaponProficiencies ?? null,
           knownSpellNames,
-          subclassName: subclassName ?? null,
           grantedCustomAbilityNames,
           optionGrants: featureChoiceOptionGrants,
         })
@@ -179,14 +172,14 @@ export function ClassAbilityFeatureChoices({
                 const isDiscipline =
                   ability.ability_role === "discipline" ||
                   /\bdiscipline\b/i.test(ability.name)
-                return isDiscipline && namesMatchLoose(ability.name, grant)
+                return isDiscipline && abilityPickNamesMatch(ability.name, grant)
               }),
             )
           : []
         const optionsWithLocked = [...choiceOptions]
         for (const grant of lockedOptions) {
-          if (optionsWithLocked.some((option) => namesMatchLoose(option.name, grant))) continue
-          const ability = customAbilities.find((row) => namesMatchLoose(row.name, grant))
+          if (optionsWithLocked.some((option) => abilityPickNamesMatch(option.name, grant))) continue
+          const ability = resolveAbilityChoice(grant, customAbilities, [scope], "discipline")
           optionsWithLocked.push({
             name: ability?.name ?? grant,
             description: ability?.description ?? "",
@@ -220,6 +213,7 @@ export function ClassAbilityFeatureChoices({
           if (isKnackPool) {
             const previous = featureChoicePicks[key] ?? []
             const validation = validateKnackSelectionChange({
+              scope,
               abilityScores,
               proficientSkills: proficientSkills ?? [...getTakenSkills(skillPickSources)],
               proficientTools,
@@ -238,6 +232,7 @@ export function ClassAbilityFeatureChoices({
           }
           if (isUpgradePool) {
             const validation = validateUpgradeSelectionChange({
+              scope,
               next: selected,
               customAbilities,
               classLevel,
@@ -258,7 +253,7 @@ export function ClassAbilityFeatureChoices({
             </p>
             {isWeaponMastery ? (
               <WeaponMasteryChoices
-                title={withChosenOptionChrome(feature.name, featureChoicePicks[key] ?? [])}
+                title={withChosenOptionChrome(feature.name, abilityPickLabels(featureChoicePicks[key] ?? [], customAbilities))}
                 hint={hint}
                 options={choiceOptions}
                 maxCount={choiceCount}
@@ -266,12 +261,12 @@ export function ClassAbilityFeatureChoices({
                 unavailableOptions={unavailableOptions}
                 onChange={handleChange}
                 layout={cardViewMode === "cinematic" ? "visual" : "compact"}
-                masteryDescriptions={weaponMasteryDescriptions}
+                masteryDescriptions={weaponMasteryDescriptionsByClass?.[classId]}
                 equipmentCatalog={equipment}
               />
             ) : (
               <MultiSelectChoices
-                title={withChosenOptionChrome(feature.name, featureChoicePicks[key] ?? [])}
+                title={withChosenOptionChrome(feature.name, abilityPickLabels(featureChoicePicks[key] ?? [], customAbilities))}
                 hint={hint}
                 hintDetails={hintDetails}
                 options={resolvedOptions}

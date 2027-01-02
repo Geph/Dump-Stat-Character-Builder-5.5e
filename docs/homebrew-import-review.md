@@ -284,12 +284,16 @@ npm run import:merge -- \
 
 `npm run import:audit -- <catalog-or-class.json>` also reviews `import_proposals.custom_abilities` (duplicates, missing names/roles, empty catalogs).
 
-**Same-name knacks across classes.** Custom abilities persist by name. When a second class
-imports a knack whose rules text matches an existing row owned by another class (Vagabond and
-the Warden's Grey Watchman share Bear Hug, Bull Rush, Heel-Cutter, …), persist keeps one row and
-unions both owners into `eligible_classes` (`lib/import/merge-shared-ability-rows.ts`). Different
-rules text under the same name still overwrites — rename one in the JSON if two classes really
-have different abilities with one name.
+**Abilities with the same name.** Both stores match the normalized ability name, publisher,
+role, attachment type, and owner ID. A Warsmith and a Golemsmith can each have a Cloaking
+Device. Imports retain the existing ID for each matching ability. Equivalent knacks shared
+across classes keep one row and their eligible classes, as with Vagabond and Grey Watchman.
+The matching rules live in `lib/compendium/custom-ability-identity.ts` and
+`lib/import/merge-shared-ability-rows.ts`.
+
+Older libraries can retain Captain in the eligibility list for the Vagabond/Grey Watchman
+Staggering Strike. Reseeding restores Captain’s own version and preserves manual eligibility
+edits. For Captain, the builder and sheet prefer the directly attached version.
 
 ### When you have a brand-new Claude `*_full.json`
 
@@ -374,7 +378,7 @@ After changing bundled spell grants, run `pnpm exec vitest run lib/seed-packs/__
 **After spell / ability fill-ins**
 
 - Spells: take new `spells[]` (and usually `creatures[]`) from the new file
-- Abilities: union `import_proposals.custom_abilities` by name + role + source (richer description wins)
+- Merge `import_proposals.custom_abilities` by name, publisher, role, and attachment. The richer description wins for the same identity.
 - Re-run sanitizers so Claude doesn’t reintroduce picker / resource-key bugs
 
 ## Tests & hooks

@@ -2,36 +2,16 @@ import {
   deleteIndexedDbRow,
   getAllFromStore,
   putRows,
-  upsertByName,
 } from "@/lib/data/indexed-db-store"
 import type { Filter } from "@/lib/db/repository"
 import type { CompendiumTable } from "@/lib/db/tables"
 import {
   buildImportCollisions,
   type ImportCollision,
-  type ImportCollisionKind,
 } from "@/lib/import/import-collisions"
 import type { ImportContent } from "@/lib/import/content-schema"
 
-const COLLISION_TABLES: ImportCollisionKind[] = [
-  "class",
-  "feat",
-  "species",
-  "spell",
-  "background",
-  "ability",
-  "language",
-]
-
-const TABLE_BY_KIND: Record<ImportCollisionKind, CompendiumTable> = {
-  class: "classes",
-  feat: "feats",
-  species: "species",
-  spell: "spells",
-  background: "backgrounds",
-  ability: "custom_abilities",
-  language: "languages",
-}
+import { loadImportCollisionLibrary } from "./import-collision-library"
 
 function applyFilters(rows: Record<string, unknown>[], filters: Filter[]): Record<string, unknown>[] {
   return rows.filter((row) =>
@@ -87,29 +67,19 @@ async function insertRowsLocal(
   )
 }
 
-export async function fetchExistingForImportCollisionsLocal(): Promise<
-  Partial<Record<ImportCollisionKind, { name: string; source?: string | null }[]>>
-> {
-  const result: Partial<Record<ImportCollisionKind, { name: string; source?: string | null }[]>> =
-    {}
-
-  await Promise.all(
-    COLLISION_TABLES.map(async (kind) => {
-      const table = TABLE_BY_KIND[kind]
-      const rows = await getAllFromStore(table)
-      result[kind] = rows.map((row) => ({
-        name: String(row.name ?? ""),
-        source: (row.source as string | null | undefined) ?? null,
-      }))
-    }),
-  )
-
-  return result
+export async function fetchExistingForImportCollisionsLocal(content?: ImportContent) {
+  return loadImportCollisionLibrary(content, async table => (await getAllFromStore(table)).map(row => ({
+    id: row.id, name: String(row.name ?? ""), source: typeof row.source === "string" ? row.source : null,
+    ...(table === "subclasses" ? {class_id: row.class_id} : {}),
+    ...(table === "custom_abilities" ? {ability_role: row.ability_role, attached_to_id: row.attached_to_id,
+      attached_to_type: row.attached_to_type, source_name: row.source_name, source_type: row.source_type,
+      parent_class_name: row.parent_class_name} : {}),
+  })))
 }
 
-export async function detectImportCollisionsLocal(content: ImportContent): Promise<ImportCollision[]> {
-  const existingByKind = await fetchExistingForImportCollisionsLocal()
-  return buildImportCollisions(content, existingByKind)
+export async function detectImportCollisionsLocal(content: ImportContent, materialSource = "Custom"): Promise<ImportCollision[]> {
+  const existingByKind = await fetchExistingForImportCollisionsLocal(content)
+  return buildImportCollisions(content, existingByKind, materialSource)
 }
 
 export {

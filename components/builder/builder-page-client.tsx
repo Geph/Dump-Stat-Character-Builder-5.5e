@@ -146,6 +146,7 @@ import { ClassAbilitiesStepPanel } from "@/components/builder/class-abilities-st
 import { FeatPickGallery } from "@/components/builder/feat-pick-gallery"
 import { BuilderFeatChoiceButton } from "@/components/builder/builder-feat-choice-button"
 import { WeaponMasteryChoices } from "@/components/builder/weapon-mastery-choices"
+import { abilityPickOwners, abilityPickScope } from "@/lib/builder/picked-custom-abilities"
 import {
   buildWeaponMasteryDescriptionsLookup,
   weaponMasteryCatalogEntriesFromAbilities,
@@ -156,6 +157,7 @@ import {
 } from "@/lib/compendium/choice-option-description"
 import { isWeaponMasteryFeature } from "@/lib/compendium/weapon-mastery-choice"
 import { chosenOptionNames, withChosenOptionChrome } from "@/lib/character/chosen-option-label"
+import { abilityPickLabel, abilityPickLabels } from "@/lib/builder/ability-choice-resolution"
 import { AsiAllocator } from "@/components/builder/asi-allocator"
 import { AbilityScoreCards } from "@/components/builder/ability-score-cards"
 import {
@@ -484,6 +486,7 @@ export default function BuilderPageClient() {
   const [feats, setFeats] = useState<Feat[]>([])
   const [featsLoadError, setFeatsLoadError] = useState<string | null>(null)
   const [customAbilities, setCustomAbilities] = useState<CustomAbility[]>([])
+  const abilityLabelByPickId = useMemo(() => Object.fromEntries(customAbilities.map(row => [row.id, abilityPickLabel(row)])), [customAbilities])
   const [modifierCatalog, setModifierCatalog] = useState<ModifierCatalogEntry[]>([])
   const [loading, setLoading] = useState(true)
   const [portraitCropSrc, setPortraitCropSrc] = useState<string | null>(null)
@@ -573,7 +576,7 @@ export default function BuilderPageClient() {
   const editHydratedRef = useRef(false)
   const [editHydrated, setEditHydrated] = useState(false)
 
-  const activeClassLevels = Array.isArray(classLevels) ? classLevels : []
+  const activeClassLevels = useMemo(() => Array.isArray(classLevels) ? classLevels : [], [classLevels])
   const activeClassAddOrder = Array.isArray(classAddOrder) ? classAddOrder : []
 
   useEffect(() => {
@@ -1213,6 +1216,8 @@ export default function BuilderPageClient() {
     ...getCustomAbilityFeatPickSlots({
       classLevels: activeClassLevels,
       classes,
+      subclasses,
+      subclassByClassId,
       catalog: modifierCatalog,
       customAbilities,
       featureChoicePicks,
@@ -1342,12 +1347,12 @@ export default function BuilderPageClient() {
       }),
     [activeClassLevels, classes, feats, ownedFeatIds, subclassByClassId, subclasses],
   )
-  const weaponMasteryDescriptions = useMemo(
-    () =>
-      buildWeaponMasteryDescriptionsLookup(
-        weaponMasteryCatalogEntriesFromAbilities(customAbilities),
-      ),
-    [customAbilities],
+  const weaponMasteryDescriptionsByClass = useMemo(
+    () => Object.fromEntries(abilityPickOwners(activeClassLevels, classes, subclasses, subclassByClassId).map(owner => [
+      owner.row.class_id,
+      buildWeaponMasteryDescriptionsLookup(weaponMasteryCatalogEntriesFromAbilities(customAbilities, [abilityPickScope(owner)])),
+    ])),
+    [activeClassLevels, classes, subclasses, subclassByClassId, customAbilities],
   )
   const featSelectionEntries = useMemo(
     () =>
@@ -4589,20 +4594,19 @@ export default function BuilderPageClient() {
                             const subclassForClass =
                               subclasses.find((sc) => sc.id === subclassByClassId[entry.classId]) ??
                               null
+                            const scope = {classNames: [cls.name], classIds: [entry.classId], subclassId: subclassForClass?.id, subclassName: subclassForClass?.name, source: cls.source}
                             const choiceOptions = resolveFeatureChoiceOptions(feature, {
+                              ...scope,
                               abilityScores: effectiveAbilityScores,
                               proficientSkills: effectiveSkillProficiencies,
                               proficientTools: effectiveToolProficiencies,
                               knownLanguages: characterDerived.languages,
                               customAbilities,
                               featureChoicePicks: { ...featureChoicePicks, ...featChoicePicks },
-                              classNames: [cls.name],
-                              classIds: [entry.classId],
                               classLevel: entry.level,
                               equipmentCatalog: equipment,
                               classWeaponProficiencies: cls.weapon_proficiencies,
                               knownSpellNames,
-                              subclassName: subclassForClass?.name ?? null,
                               grantedCustomAbilityNames:
                                 aggregatedCharacteristics.grantedCustomAbilityNames,
                               optionGrants: aggregatedCharacteristics.featureChoiceOptionGrants,
@@ -4645,6 +4649,7 @@ export default function BuilderPageClient() {
                               if (isKnackPool) {
                                 const previous = featureChoicePicks[key] ?? []
                                 const validation = validateKnackSelectionChange({
+                                  scope,
                                   abilityScores: effectiveAbilityScores,
                                   proficientSkills: effectiveSkillProficiencies,
                                   proficientTools: effectiveToolProficiencies,
@@ -4663,6 +4668,7 @@ export default function BuilderPageClient() {
                               }
                               if (isUpgradePool) {
                                 const validation = validateUpgradeSelectionChange({
+                                  scope,
                                   next: selected,
                                   customAbilities,
                                   classLevel: entry.level,
@@ -4681,7 +4687,7 @@ export default function BuilderPageClient() {
                               <div key={key} className="space-y-2">
                                 {isWeaponMastery ? (
                                   <WeaponMasteryChoices
-                                    title={withChosenOptionChrome(feature.name, featureChoicePicks[key] ?? [])}
+                                    title={withChosenOptionChrome(feature.name, abilityPickLabels(featureChoicePicks[key] ?? [], customAbilities))}
                                     hint={masteryHint}
                                     options={choiceOptions}
                                     maxCount={choiceCount}
@@ -4691,12 +4697,12 @@ export default function BuilderPageClient() {
                                     ]}
                                     onChange={handleFeatureChoiceChange}
                                     layout={cardViewMode === "cinematic" ? "visual" : "compact"}
-                                    masteryDescriptions={weaponMasteryDescriptions}
+                                    masteryDescriptions={weaponMasteryDescriptionsByClass[entry.classId]}
                                     equipmentCatalog={equipment}
                                   />
                                 ) : (
                                   <MultiSelectChoices
-                                    title={withChosenOptionChrome(feature.name, featureChoicePicks[key] ?? [])}
+                                    title={withChosenOptionChrome(feature.name, abilityPickLabels(featureChoicePicks[key] ?? [], customAbilities))}
                                     hint={masteryHint}
                                     options={resolvedChoiceOptions}
                                     maxCount={choiceCount}
@@ -5015,7 +5021,7 @@ export default function BuilderPageClient() {
                 compactPickerLayout={compactPickerLayout}
                 skillPickerLayout={skillPickerLayout}
                 cardViewMode={cardViewMode}
-                weaponMasteryDescriptions={weaponMasteryDescriptions}
+                weaponMasteryDescriptionsByClass={weaponMasteryDescriptionsByClass}
                 skillPickSources={skillPickSources}
                 customSkillIconByName={customSkillIconByName}
                 modifierPlayerChoiceSlots={modifierPlayerChoiceSlots}
@@ -7519,7 +7525,7 @@ export default function BuilderPageClient() {
                             .filter((f) => f.level <= cls.level)
                             .map((feature, i) => (
                             <div key={i} className="p-1.5 bg-muted/30 rounded text-[10px]">
-                              <p className="font-bold text-foreground">{withChosenOptionChrome(feature.name, chosenOptionNames(feature, cls.id, featureChoicePicks))} <span className="text-muted-foreground">(Lv {feature.level})</span></p>
+                              <p className="font-bold text-foreground">{withChosenOptionChrome(feature.name, chosenOptionNames(feature, cls.id, featureChoicePicks, {labelByPickId: abilityLabelByPickId}))} <span className="text-muted-foreground">(Lv {feature.level})</span></p>
                               <ClampedRichText html={feature.description} lines={2} className="text-[10px]" />
                             </div>
                           ))}
@@ -7534,7 +7540,7 @@ export default function BuilderPageClient() {
                           .filter((f) => f.level <= totalLevel)
                           .map((feature, i) => (
                           <div key={i} className="p-1.5 bg-muted/30 rounded text-[10px]">
-                            <p className="font-bold text-foreground">{withChosenOptionChrome(feature.name, chosenOptionNames(feature, primaryClass.id, featureChoicePicks))} <span className="text-muted-foreground">(Lv {feature.level})</span></p>
+                            <p className="font-bold text-foreground">{withChosenOptionChrome(feature.name, chosenOptionNames(feature, primaryClass.id, featureChoicePicks, {labelByPickId: abilityLabelByPickId}))} <span className="text-muted-foreground">(Lv {feature.level})</span></p>
                             <ClampedRichText html={feature.description} lines={2} className="text-[10px]" />
                           </div>
                         ))}

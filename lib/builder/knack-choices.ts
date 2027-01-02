@@ -2,7 +2,9 @@ import type { CustomAbility } from "@/lib/types"
 import {
   classLabelMatches,
   customAbilityMatchesClass,
+  type ClassAbilityMatchTarget,
 } from "@/lib/builder/class-ability-match"
+import { resolveAbilityChoice, namedAbilityOptions } from "./ability-choice-resolution"
 import {
   isChoicePrerequisiteMet,
   parseMinimumLevelFromPrerequisite,
@@ -17,9 +19,9 @@ function normalizeName(value: string): string {
 export function knackAbilitiesForClass(
   customAbilities: CustomAbility[],
   classNames: string[],
-  options?: { subclassName?: string | null; classIds?: string[] },
+  options?: Omit<ClassAbilityMatchTarget, "classNames">,
 ): CustomAbility[] {
-  const targets = { classNames, classIds: options?.classIds }
+  const targets = { ...options, classNames }
   const subclassKey = options?.subclassName?.trim()
     ? normalizeName(options.subclassName)
     : null
@@ -29,7 +31,7 @@ export function knackAbilitiesForClass(
     const eligibleHit =
       eligible.length > 0 && eligible.some((name) => classLabelMatches(name, targets))
     // Exploit / shared libraries often omit ability_role and use eligible_classes only.
-    if (!isKnackRole && !eligibleHit) return false
+    if (!isKnackRole && (ability.ability_role || !eligibleHit)) return false
     if (eligibleHit) return true
     return customAbilityMatchesClass(ability, targets, { subclassName: subclassKey })
   })
@@ -71,11 +73,10 @@ export function aggregateKnackOptions(params: {
   knownSpellNames?: string[]
   subclassName?: string | null
   classIds?: string[]
-}): { name: string; description: string; prerequisite?: string | null; repeatable?: boolean | null }[] {
-  const knacks = knackAbilitiesForClass(params.customAbilities, params.classNames, {
-    subclassName: params.subclassName,
-    classIds: params.classIds,
-  })
+  subclassId?: string | null
+  source?: string | null
+}): { name: string; value?: string; description: string; prerequisite?: string | null; repeatable?: boolean | null }[] {
+  const knacks = namedAbilityOptions(knackAbilitiesForClass(params.customAbilities, params.classNames, params), params, params.selectedKnackNames)
   const selected = params.selectedKnackNames
   const context: KnackEligibilityContext = {
     abilityScores: params.abilityScores,
@@ -83,19 +84,19 @@ export function aggregateKnackOptions(params: {
     proficientTools: params.proficientTools,
     knownLanguages: params.knownLanguages,
     classLevel: params.classLevel,
-    selectedAbilityNames: selected,
+    selectedAbilityNames: selected.map(pick => params.customAbilities.find(row => row.id === pick)?.name ?? pick),
     knownSpellNames: params.knownSpellNames,
     subclassName: params.subclassName,
   }
-  const options: { name: string; description: string; prerequisite?: string | null; repeatable?: boolean | null }[] =
+  const options: { name: string; value?: string; description: string; prerequisite?: string | null; repeatable?: boolean | null }[] =
     []
 
-  for (const knack of knacks) {
+  for (const {row: knack, name, value} of knacks) {
     if (!isKnackEligible(knack, context)) continue
     const countInSelection = selected.filter((name) => normalizeName(name) === normalizeName(knack.name)).length
-    if (!knack.repeatable && countInSelection > 0) continue
+    if (!value && !knack.repeatable && countInSelection > 0) continue
     options.push({
-      name: knack.name,
+      name, ...(value ? {value} : {}),
       description: knack.description ?? "",
       prerequisite: knack.prerequisites,
       repeatable: knack.repeatable ?? false,
@@ -106,6 +107,7 @@ export function aggregateKnackOptions(params: {
 }
 
 export function validateKnackSelectionChange(params: {
+  scope?: ClassAbilityMatchTarget
   abilityScores?: ChoicePrerequisiteContext["abilityScores"]
   proficientSkills?: string[]
   proficientTools?: string[]
@@ -117,21 +119,21 @@ export function validateKnackSelectionChange(params: {
   knownSpellNames?: string[]
   subclassName?: string | null
 }): { ok: true } | { ok: false; message: string } {
-  const knackByName = new Map(
-    params.customAbilities
-      .filter((row) => row.ability_role === "knack")
-      .map((row) => [normalizeName(row.name), row]),
-  )
+  const scope = params.scope
+  const pool = scope ? knackAbilitiesForClass(params.customAbilities, scope.classNames, scope)
+    : params.customAbilities.filter(row => row.ability_role === "knack")
+  const knackFor = (name: string) => resolveAbilityChoice(name, pool, scope ? [scope] : [])
 
   const removed = params.previous.filter((name) => !params.next.includes(name))
   for (const removedName of removed) {
     for (const keptName of params.next) {
-      const kept = knackByName.get(normalizeName(keptName))
+      const kept = knackFor(keptName)
       if (!kept?.prerequisites) continue
-      if (prerequisiteMentionsAbility(kept.prerequisites, removedName)) {
+      const removedLabel = knackFor(removedName)?.name ?? removedName
+      if (prerequisiteMentionsAbility(kept.prerequisites, removedLabel)) {
         return {
           ok: false,
-          message: `Cannot replace ${removedName} — ${keptName} requires it as a prerequisite.`,
+          message: `Cannot replace ${removedLabel} — ${kept.name} requires it as a prerequisite.`,
         }
       }
     }
@@ -139,7 +141,7 @@ export function validateKnackSelectionChange(params: {
 
   const repeatableCounts = new Map<string, number>()
   for (const name of params.next) {
-    const knack = knackByName.get(normalizeName(name))
+    const knack = knackFor(name)
     if (knack?.repeatable) {
       repeatableCounts.set(normalizeName(name), (repeatableCounts.get(normalizeName(name)) ?? 0) + 1)
       continue
@@ -152,9 +154,9 @@ export function validateKnackSelectionChange(params: {
   }
 
   for (const name of params.next) {
-    const knack = knackByName.get(normalizeName(name))
+    const knack = knackFor(name)
     if (!knack) continue
-    const others = params.next.filter((entry) => entry !== name)
+    const others = params.next.filter((entry) => entry !== name).map(pick => knackFor(pick)?.name ?? pick)
     if (
       !isKnackEligible(knack, {
         abilityScores: params.abilityScores,

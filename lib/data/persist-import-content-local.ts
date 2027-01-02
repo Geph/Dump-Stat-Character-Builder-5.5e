@@ -1,8 +1,9 @@
 import { invalidateBuilderCompendiumCache } from "@/lib/data/builder-compendium-cache"
-import { upsertByName as upsertByNameLocal, upsertSubclasses } from "@/lib/data/indexed-db-store"
-import { resolveAbilityAttachmentRow } from "@/lib/import/resolve-ability-attachment"
-import { mergeSharedAbilityRows } from "@/lib/import/merge-shared-ability-rows"
+import { upsertByName as upsertByNameLocal, upsertSubclasses, upsertClassResources } from "@/lib/data/indexed-db-store"
+import { abilityOwnerTypes, createAbilityAttachmentResolver } from "@/lib/import/resolve-ability-attachment"
 import { formatFeatDescription } from "@/lib/compendium/feat-description"
+import { buildGatedClassResourceRowsForSubclass } from "@/lib/compendium/subclass-gated-class-resources"
+import { importSpellCatalog } from "@/lib/import/persist-lookups"
 import { enrichImportedSubclassRows } from "@/lib/compendium/enrich-import-subclasses"
 import { normalizeBackgroundRows } from "@/lib/compendium/normalize-backgrounds"
 import { applyFeatRecommendedClasses } from "@/lib/compendium/phb-feat-recommended-classes"
@@ -32,8 +33,6 @@ import { normalizeEquipmentRows } from "@/lib/import/normalize-equipment"
 import { buildCreaturePersistRows } from "@/lib/import/build-creature-persist-rows"
 import type { ImportContent, ImportContentWithAbilities } from "@/lib/import/content-schema"
 import {
-  deleteWhereLocal,
-  insertRowsLocal,
   listRowsLocal,
 } from "@/lib/import/detect-import-collisions-local"
 import { collectSpellSchoolsFromImportContent } from "@/lib/compendium/schools-of-magic"
@@ -50,7 +49,6 @@ import {
 import {
   applyUpdateMergesToLanguageRows,
   applyUpdateMergesToNamedRows,
-  filterNewResourceRows,
   shouldMergeClassResources,
 } from "@/lib/import/merge-collision-update"
 import { spellRowsToUpsertForClassLists } from "@/lib/import/merge-spell-persist"
@@ -89,17 +87,6 @@ function normalizeFeatCategory(category: string | null | undefined): string | nu
   return trimmed ? trimmed : null
 }
 
-async function loadSpellCatalogLocal(): Promise<
-  { id: string; name: string; source: string | null }[]
-> {
-  const rows = await listRowsLocal("spells")
-  return rows.map((row) => ({
-    id: row.id as string,
-    name: row.name as string,
-    source: (row.source as string | null | undefined) ?? null,
-  }))
-}
-
 function asClassResourceImports(content: ImportContent): ClassResourceImportRow[] | undefined {
   return content.class_resources as ClassResourceImportRow[] | undefined
 }
@@ -131,7 +118,10 @@ async function persistImportedContentLocalBody(
   let skippedSubclasses: { name: string; class_name: string }[] = []
   let enrichedClasses: Record<string, unknown>[] = []
   let classNameById = new Map<string, string>()
-  let spellCatalog = await loadSpellCatalogLocal()
+  let classRows: Promise<Record<string, unknown>[]> | undefined
+  const loadClasses = () => classRows ??= listRowsLocal("classes")
+  const spellRowsBefore = await listRowsLocal("spells")
+  let spellCatalog = importSpellCatalog(spellRowsBefore)
   const explicitResources = asClassResourceImports(sanitized)
 
   if (isCardArtOnlyImport(sanitized) && sanitized.card_art?.length) {
@@ -185,7 +175,7 @@ async function persistImportedContentLocalBody(
     )
     const updateClassNames = new Set(options.updateExistingNames?.class ?? [])
     if (updateClassNames.size) {
-      const existingClasses = await listRowsLocal("classes")
+      const existingClasses = await loadClasses()
       enrichedClasses = applyUpdateMergesToNamedRows(
         enrichedClasses,
         existingClasses,
@@ -193,6 +183,7 @@ async function persistImportedContentLocalBody(
       )
     }
     await upsertByNameLocal("classes", enrichedClasses)
+    classRows = undefined
     breakdown.classes = enrichedClasses.length
     totalImported += enrichedClasses.length
   }
@@ -204,7 +195,7 @@ async function persistImportedContentLocalBody(
         ...(sanitized.class_resources?.map((r) => r.class_name) ?? []),
       ]),
     ]
-    const classData = (await listRowsLocal("classes")).map((c) => ({
+    const classData = (await loadClasses()).map((c) => ({
       id: c.id as string,
       name: c.name as string,
       source: (c.source as string | null) ?? null,
@@ -246,24 +237,7 @@ async function persistImportedContentLocalBody(
         parent.name,
         options.updateExistingNames?.class,
       )
-      let rowsToWrite = resourceRows
-      if (mergeResources) {
-        const existingResources = await listRowsLocal("class_resources", {
-          filters: [{ op: "eq", column: "class_id", value: classId }],
-        })
-        rowsToWrite = filterNewResourceRows(resourceRows, existingResources)
-      } else {
-        for (const resource of resourceRows) {
-          await deleteWhereLocal("class_resources", [
-            { op: "eq", column: "class_id", value: classId },
-            { op: "eq", column: "resource_key", value: resource.resource_key as string },
-          ])
-        }
-      }
-      if (rowsToWrite.length > 0) {
-        await insertRowsLocal("class_resources", rowsToWrite)
-        resourceCount += rowsToWrite.length
-      }
+      resourceCount += await upsertClassResources(resourceRows, mergeResources ? new Set([classId]) : undefined)
     }
 
     if (resourceCount > 0) {
@@ -277,8 +251,8 @@ async function persistImportedContentLocalBody(
       ? normalizeSpellImportRows(sanitized.spells as unknown as Record<string, unknown>[])
       : undefined
     const { catalogPatches, incoming } = spellRowsToUpsertForClassLists({
-      existingSpells: await listRowsLocal("spells"),
-      existingClasses: await listRowsLocal("classes"),
+      existingSpells: spellRowsBefore,
+      existingClasses: await loadClasses(),
       incomingClasses: sanitized.classes as unknown as Record<string, unknown>[] | undefined,
       incomingSpells: normalizedSpells?.map((s) => stampSource({ ...s }, source)),
       replaceSourceNames: options.overwriteExistingNames?.spell,
@@ -286,12 +260,12 @@ async function persistImportedContentLocalBody(
     const spellRows = [...catalogPatches, ...incoming]
     if (spellRows.length) {
       await upsertByNameLocal("spells", spellRows)
+      spellCatalog = importSpellCatalog(await listRowsLocal("spells"))
     }
     if (sanitized.spells?.length) {
       breakdown.spells = sanitized.spells.length
       totalImported += sanitized.spells.length
     }
-    spellCatalog = await loadSpellCatalogLocal()
     // Re-link class/species spell grants now that same-batch spells exist.
     if (enrichedClasses.length) {
       enrichedClasses = withResolvedFeatureSpells(
@@ -328,7 +302,7 @@ async function persistImportedContentLocalBody(
         ...sanitized.subclasses.map((sc) => sc.class_name),
       ]),
     ]
-    const classData = (await listRowsLocal("classes")).map((c) => ({
+    const classData = (await loadClasses()).map((c) => ({
       id: c.id as string,
       name: c.name as string,
       source: (c.source as string | null) ?? null,
@@ -411,6 +385,15 @@ async function persistImportedContentLocalBody(
       await upsertSubclasses(enrichedSubclasses, mergeClassIds)
       breakdown.subclasses = enrichedSubclasses.length
       totalImported += enrichedSubclasses.length
+
+      const gatedResources = subclassesWithIds.flatMap(row =>
+        buildGatedClassResourceRowsForSubclass(row.class_id, row.class_name, String(row.name), source),
+      )
+      const gatedCount = await upsertClassResources(gatedResources, mergeClassIds)
+      if (gatedCount) {
+        breakdown.class_resources = (breakdown.class_resources ?? 0) + gatedCount
+        totalImported += gatedCount
+      }
     }
   }
 
@@ -442,12 +425,11 @@ async function persistImportedContentLocalBody(
   }
 
   if (sanitized.feats?.length) {
-    const featSpellCatalog = await loadSpellCatalogLocal()
     const featRows = sanitized.feats.map((f) => {
       const row = f as unknown as Record<string, unknown>
       const linkedModifiers = resolveLinkedModifierSpells(
         (row.linkedModifiers ?? row.linked_modifiers) as import("@/lib/compendium/linked-modifiers").LinkedModifierInstance[] | undefined,
-        featSpellCatalog,
+        spellCatalog,
         preferredSource,
       )
       const modifierRefs = (row.modifierRefs ?? row.modifier_refs) as string[] | undefined
@@ -469,7 +451,7 @@ async function persistImportedContentLocalBody(
         linked_modifiers: linkedModifiers ?? [],
         modifier_refs: modifierRefs ?? [],
         is_choice: Boolean(f.isChoice),
-        choices: resolveFeatureChoiceLinkedSpells(f.choices as Feature["choices"], featSpellCatalog, preferredSource) ?? null,
+        choices: resolveFeatureChoiceLinkedSpells(f.choices as Feature["choices"], spellCatalog, preferredSource) ?? null,
         source: sanitizeImportRowSource((f as { source?: string | null }).source, source),
         prerequisite_feat_ids: [] as string[],
       }
@@ -557,28 +539,18 @@ async function persistImportedContentLocalBody(
     const rawAbilities = (sanitized as ImportContentWithAbilities).abilities!
     const { enrichAbilityImportRows } = await import("@/lib/import/enrich-ability-import")
     const { normalizeAbilityImportRows } = await import("@/lib/import/normalize-ability-import")
-    const classIdByName = new Map(
-      (await listRowsLocal("classes")).map((row) => [row.name as string, row.id as string]),
-    )
-    const subclassIdByName = new Map(
-      (await listRowsLocal("subclasses")).map((row) => [row.name as string, row.id as string]),
-    )
-    const speciesIdByName = new Map(
-      (await listRowsLocal("species")).map((row) => [row.name as string, row.id as string]),
-    )
-    const backgroundIdByName = new Map(
-      (await listRowsLocal("backgrounds")).map((row) => [row.name as string, row.id as string]),
-    )
-    const featIdByName = new Map(
-      (await listRowsLocal("feats")).map((row) => [row.name as string, row.id as string]),
-    )
-    const attachmentMaps = {
-      classIdByName,
-      subclassIdByName,
-      speciesIdByName,
-      backgroundIdByName,
-      featIdByName,
+    const types = abilityOwnerTypes(rawAbilities)
+    const owners = {
+      classes: await loadClasses(), subclasses: await listRowsLocal("subclasses"),
+      species: types.has("species") ? await listRowsLocal("species") : undefined,
+      backgrounds: types.has("background") ? await listRowsLocal("backgrounds") : undefined,
+      feats: types.has("feat") ? await listRowsLocal("feats") : undefined,
+      equipment: types.has("item") ? await listRowsLocal("equipment") : undefined,
+      spells: types.has("spell") ? spellCatalog : undefined,
+      abilities: types.has("ability") ? await listRowsLocal("custom_abilities") : undefined,
     }
+    const resolveAttachment = createAbilityAttachmentResolver(owners)
+
     const abilityRows = enrichAbilityImportRows(
       normalizeAbilityImportRows(
         rawAbilities.map((a) => stampSource({ ...a, show_in_builder: true }, source)),
@@ -610,22 +582,10 @@ async function persistImportedContentLocalBody(
           ? { specialization_choices: specializationChoices }
           : {}),
       }
-      return resolveAbilityAttachmentRow(withSpells, attachmentMaps)
+      return resolveAttachment(withSpells)
     })
-    const existingAbilities = await listRowsLocal("custom_abilities")
-    let abilitiesToWrite = mergeSharedAbilityRows(abilityRows, existingAbilities, {
-      classes: await listRowsLocal("classes"),
-      subclasses: await listRowsLocal("subclasses"),
-    })
-    if (options.updateExistingNames?.ability?.length) {
-      abilitiesToWrite = applyUpdateMergesToNamedRows(
-        abilitiesToWrite as unknown as Record<string, unknown>[],
-        existingAbilities,
-        options.updateExistingNames.ability,
-      ) as typeof abilityRows
-    }
-    await upsertByNameLocal("custom_abilities", abilitiesToWrite)
-    breakdown.abilities = abilitiesToWrite.length
+    await upsertByNameLocal("custom_abilities", abilityRows, owners, options.updateExistingNames?.ability)
+    breakdown.abilities = abilityRows.length
     totalImported += abilityRows.length
   }
 

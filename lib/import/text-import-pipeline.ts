@@ -48,7 +48,8 @@ export async function runTextImportPipeline(
     }
 
     const reviewContent = expandCardArtIntoReviewStubs(content)
-    const { collisions, warning: collisionWarning } = await detectImportCollisionsSafe(reviewContent)
+    const { collisions, warning: collisionWarning } = await detectImportCollisionsSafe(reviewContent, materialSource)
+    if (collisionWarning) return NextResponse.json({ error: collisionWarning }, { status: 503 })
     const prepared = prepareImportedContent(reviewContent, { collisions, charLength })
     if (prepared.kind === "confirm") {
       return NextResponse.json({
@@ -62,7 +63,6 @@ export async function runTextImportPipeline(
         isLarge: prepared.isLarge,
         tokenSavings,
         extractionMode: tokenSavings?.extractionMode ?? "byo-json",
-        warning: collisionWarning,
       })
     }
 

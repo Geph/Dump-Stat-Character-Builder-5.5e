@@ -260,7 +260,7 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    const collisions = await detectImportCollisions(content)
+    const collisions = await detectImportCollisions(content, normalizeImportMaterialSource(materialSourceRaw, "PDF Import"))
     const prepared = prepareImportedContent(content, {
       collisions,
       charLength: text.length,

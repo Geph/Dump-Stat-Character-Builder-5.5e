@@ -6,21 +6,35 @@ import {
 import type { ImportContent } from "@/lib/import/content-schema"
 import { normalizeSpellImportRows } from "@/lib/import/normalize-spell-import"
 import { enrichSubclassSpellTableFeatures } from "@/lib/compendium/enrich-subclass-spell-features"
+import { customAbilityIdentity } from "@/lib/compendium/custom-ability-identity"
 
 type SpellRow = NonNullable<ImportContent["spells"]>[number]
 
-function mergeArrayByName<T extends { name: string }>(
+type NamedImport = {
+  name: string; source?: string | null; class_name?: string
+  source_type?: string | null; source_name?: string | null
+}
+
+function normalized(value?: string | null): string {
+  return value?.trim().toLowerCase() ?? ""
+}
+
+function mergeArrayByName<T extends NamedImport>(
   existing: T[] | undefined,
   incoming: T[] | undefined,
 ): T[] | undefined {
   if (!incoming?.length) return existing
   const byName = new Map<string, T>()
-  for (const row of existing ?? []) {
-    byName.set(normalizeSpellLookupKey(row.name), row)
-  }
-  for (const row of incoming) {
-    const key = normalizeSpellLookupKey(row.name)
+  for (const row of [...(existing ?? []), ...incoming]) {
+    // Subclasses in different class families may legitimately have the same name.
+    const key = JSON.stringify([normalized(row.class_name), normalizeSpellLookupKey(row.name)])
     const prev = byName.get(key)
+    if (prev && (normalized(prev.source) !== normalized(row.source) ||
+        normalized(prev.source_type) !== normalized(row.source_type) ||
+        normalized(prev.source_name) !== normalized(row.source_name))) {
+      const owner = (entry: T) => [entry.source, entry.source_type, entry.source_name].filter(Boolean).join(" / ") || "unspecified source"
+      throw new Error(`Two entries named "${row.name}" have different owners or sources (${owner(prev)} and ${owner(row)}). Give them distinct names or import them separately to review the match.`)
+    }
     byName.set(key, prev ? { ...prev, ...row, name: prev.name } : row)
   }
   return [...byName.values()]
@@ -136,6 +150,9 @@ export function combineImportContents(contents: ImportContent[]): ImportContent 
   const supplementSpells: SpellRow[] = []
 
   for (const content of ordered) {
+    if (content.card_art?.length) {
+      merged.card_art = [...(merged.card_art ?? []), ...content.card_art]
+    }
     if (content.spells?.length) {
       supplementSpells.push(
         ...normalizeSpellImportRows(content.spells as unknown as Record<string, unknown>[]),
@@ -181,7 +198,12 @@ export function combineImportContents(contents: ImportContent[]): ImportContent 
       ) as unknown as ImportContent["languages"]
     }
     if (content.abilities?.length) {
-      merged.abilities = mergeArrayByName(merged.abilities, content.abilities) as unknown as ImportContent["abilities"]
+      const abilities = new Map((merged.abilities ?? []).map(row => [customAbilityIdentity(row), row]))
+      for (const row of content.abilities) {
+        const key = customAbilityIdentity(row)
+        abilities.set(key, { ...abilities.get(key), ...row })
+      }
+      merged.abilities = [...abilities.values()]
     }
     if (content.class_resources?.length) {
       merged.class_resources = [

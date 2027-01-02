@@ -29,6 +29,17 @@ describe("runClientByoJsonImport", () => {
     await expect(runClientByoJsonImport("not json", "Custom")).rejects.toThrow(/parse/i)
   })
 
+  it("stages Foundry JSON for review in static mode with its own source", async () => {
+    const result = await runClientByoJsonImport(JSON.stringify({
+      _id: "glass", name: "Glass Bell", type: "spell", system: { level: 1, school: "abj" },
+    }), "")
+    expect(result).toMatchObject({
+      needsConfirmation: true,
+      pendingContent: { spells: [{ name: "Glass Bell" }] },
+      materialSource: expect.stringMatching(/foundry/i),
+    })
+  })
+
   it("blocks multiple classes in one import", async () => {
     const json = JSON.stringify({
       classes: [{ name: "Alpha", features: [] }, { name: "Beta", features: [] }],

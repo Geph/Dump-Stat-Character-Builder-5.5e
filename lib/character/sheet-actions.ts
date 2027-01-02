@@ -2250,8 +2250,7 @@ function resourceKeysForAbility(
   classDetails: CharacterClassDetail[],
   fallbackKeys: readonly string[],
 ): string[] {
-  const ownerId =
-    ability.attached_to_type === "class" ? (ability.attached_to_id ?? null) : null
+  const ownerId = resolveCustomAbilityOwnerClassId(ability, classDetails, null)
   const owner = ownerId
     ? classDetails.find((entry) => entry.row.class_id === ownerId)
     : null
@@ -2264,8 +2263,7 @@ function sourceIconForAbility(
   classDetails: CharacterClassDetail[],
   classId: string | null,
 ): string | null {
-  const ownerId =
-    ability.attached_to_type === "class" ? (ability.attached_to_id ?? classId) : classId
+  const ownerId = resolveCustomAbilityOwnerClassId(ability, classDetails, classId)
   if (!ownerId) return null
   const owner = classDetails.find((entry) => entry.row.class_id === ownerId)
   return owner ? resolveAttachedClassIcon(owner.class) : null
@@ -2278,12 +2276,19 @@ function resolveCustomAbilityOwnerClassId(
   fallbackClassId: string | null,
 ): string | null {
   if (ability.attached_to_type === "class" && ability.attached_to_id) {
-    return ability.attached_to_id
+    const owner = classDetails.find(entry => entry.row.class_id === ability.attached_to_id ||
+      entry.class?.name?.toLowerCase() === ability.attached_to_id?.toLowerCase())
+    if (owner) return owner.row.class_id
+    if (!classDetails.length) return ability.attached_to_id
   }
   if (ability.attached_to_type === "subclass" && ability.attached_to_id) {
-    const bySubclass = classDetails.find((entry) => entry.subclass?.id === ability.attached_to_id)
+    const bySubclass = classDetails.find((entry) => entry.row.subclass_id === ability.attached_to_id ||
+      entry.subclass?.id === ability.attached_to_id || entry.subclass?.name?.toLowerCase() === ability.attached_to_id?.toLowerCase())
     if (bySubclass) return bySubclass.row.class_id
   }
+  const eligible = classDetails.filter(entry => ability.eligible_classes?.some(name =>
+    name === entry.row.class_id || name.trim().toLowerCase() === entry.class?.name?.trim().toLowerCase()))
+  if (eligible.length === 1) return eligible[0].row.class_id
   const uses = ability.uses as UsesConfig | null | undefined
   const resourceKey =
     uses?.type === "class_resource" ? uses.classResourceKey?.trim() || null : null
@@ -2371,14 +2376,15 @@ function pushCustomAbilityActions(
     if (!kinds.length) {
       const standaloneDie = collectResourceDiePassiveEntries(item, {
         idPrefix: `ability:${ability.id}`,
-        classId: ability.attached_to_type === "class" ? (ability.attached_to_id ?? classId) : classId,
+        classId: resolveCustomAbilityOwnerClassId(ability, classDetails, classId),
         classLevel: levelCap,
         sourceIcon: sourceIconForAbility(ability, classDetails, classId),
         splitFromParent: false,
         emitStandalone: true,
       })
       for (const entry of standaloneDie) {
-        if (!actions.some((existing) => existing.id === entry.id || existing.name === entry.name)) {
+        if (!actions.some((existing) => existing.id === entry.id || (!existing.customAbilityId && existing.name === entry.name))) {
+          entry.customAbilityId = ability.id
           actions.push(entry)
         }
       }
@@ -2496,7 +2502,7 @@ function pushCustomAbilityActions(
         limitedUses,
         classLevel: levelCap,
         description: entry.description ?? entry.summary ?? null,
-        classId: ability.attached_to_type === "class" ? (ability.attached_to_id ?? classId) : classId,
+        classId: resolveCustomAbilityOwnerClassId(ability, classDetails, classId),
         classResourceKey: resolveActionResourceKey(itemWithUses),
         customAbilityId: ability.id,
         icon: ability.icon,
@@ -2526,7 +2532,7 @@ function pushUpgradePassiveReminders(
   const existingIds = new Set(
     actions.map((action) => action.customAbilityId).filter((id): id is string => Boolean(id)),
   )
-  const existingNames = new Set(actions.map((action) => action.name.trim().toLowerCase()))
+  const existingNames = new Set(actions.filter(action => !action.customAbilityId).map(action => action.name.trim().toLowerCase()))
 
   for (const ability of abilities ?? []) {
     if (!shouldEmitUpgradePassiveReminder(ability)) continue

@@ -11,6 +11,7 @@ import {
 import { isManeuverCustomAbility } from "@/lib/compendium/ability-role-label"
 import { resolvePsionicPowerDisciplineName } from "@/lib/import/nest-psionic-ability-library"
 import type { CustomAbility } from "@/lib/types"
+import { normalizeAbilityKey } from "@/lib/compendium/custom-ability-identity"
 
 export type CharacterSheetAbilityContext = {
   classIds: string[]
@@ -28,6 +29,8 @@ export type CharacterSheetAbilityContext = {
   spellIds: string[]
   /** Names unlocked via feature/feat picks or grant_custom_ability. */
   selectedAbilityNames?: string[]
+  /** IDs resolved from feature-scoped picks, when the caller has the character's classes. */
+  selectedAbilityIds?: ReadonlySet<string>
   /**
    * Known psionic disciplines (picks + grants). When set, `psionic_power` rows are
    * kept only if their parent discipline is known (or parent cannot be resolved).
@@ -63,6 +66,10 @@ function hasClassName(ctx: CharacterSheetAbilityContext, classFragment: string):
   return nameMatches(ctx.classNames, classFragment)
 }
 
+function matchesOwnerName(names: string[], owner: string): boolean {
+  return names.some(name => normalizeAbilityKey(name) === normalizeAbilityKey(owner))
+}
+
 function matchesImportSource(ability: AbilityImportMeta, ctx: CharacterSheetAbilityContext): boolean {
   const sourceType = ability.source_type?.trim()
   const sourceName = ability.source_name?.trim()
@@ -70,9 +77,9 @@ function matchesImportSource(ability: AbilityImportMeta, ctx: CharacterSheetAbil
 
   switch (sourceType) {
     case "class":
-      return nameMatches(ctx.classNames, sourceName)
+      return matchesOwnerName(ctx.classNames, sourceName)
     case "subclass":
-      return nameMatches(ctx.subclassNames, sourceName)
+      return matchesOwnerName(ctx.subclassNames, sourceName)
     case "species":
       return (
         (ctx.speciesId != null && ctx.speciesId === sourceName) ||
@@ -100,9 +107,9 @@ function matchesAttachment(
   switch (attachType) {
     case "class":
       // Persist may store the class name when the UUID map was incomplete at import.
-      return ctx.classIds.includes(attachId) || nameMatches(ctx.classNames, attachId)
+      return ctx.classIds.includes(attachId) || matchesOwnerName(ctx.classNames, attachId)
     case "subclass":
-      return ctx.subclassIds.includes(attachId) || nameMatches(ctx.subclassNames, attachId)
+      return ctx.subclassIds.includes(attachId) || matchesOwnerName(ctx.subclassNames, attachId)
     case "species":
       return (
         ctx.speciesId === attachId ||
@@ -161,7 +168,9 @@ export function customAbilityAppliesOnCharacterSheet(
 
   if (isPickGatedCustomAbility(ability)) {
     // When the sheet provides unlock context (including an empty list), require a pick/grant.
-    if (ctx.selectedAbilityNames !== undefined) {
+    if (ctx.selectedAbilityIds !== undefined) {
+      if (!ctx.selectedAbilityIds.has(ability.id)) return false
+    } else if (ctx.selectedAbilityNames !== undefined) {
       if (!abilityNameIsSelected(ability.name, ctx.selectedAbilityNames)) return false
     }
   }
@@ -172,6 +181,8 @@ export function customAbilityAppliesOnCharacterSheet(
 
   const attachType = ability.attached_to_type?.trim()
   const attachId = ability.attached_to_id?.trim()
+  if (ability.eligible_classes?.some(name =>
+    [...ctx.classNames, ...ctx.classIds].some(owner => normalizeName(owner) === normalizeName(name)))) return true
 
   if (!attachType || !attachId) {
     return matchesImportSource(ability as AbilityImportMeta, ctx)
@@ -221,11 +232,19 @@ export function filterFeatureTabCustomAbilities(
       .map((name) => name.trim().toLowerCase())
       .filter(Boolean),
   )
+  const duplicateNames = new Set<string>()
+  const seen = new Set<string>()
+  for (const ability of abilities) {
+    const name = ability.name.trim().toLowerCase()
+    if (seen.has(name)) duplicateNames.add(name)
+    seen.add(name)
+  }
   return abilities.filter((ability) => {
     if (abilityHasCompanionPayload(ability)) return false
     // Maneuvers stay on Features even when they also appear as Combat actions.
     if (isManeuverCustomAbility(ability)) return true
     if (actionIds.has(ability.id)) return false
+    if (duplicateNames.has(ability.name.trim().toLowerCase())) return true
     if (actionNames.has(ability.name.trim().toLowerCase())) return false
     if (surfacedNames.has(ability.name.trim().toLowerCase())) return false
     return true

@@ -9,6 +9,9 @@ import { fillEmptySpellWriteup, fillEmptySpellWriteups } from "@/lib/compendium/
 import { unionSpellClassNames } from "@/lib/import/class-spell-lists"
 import { mergeSpellRowForPersist } from "@/lib/import/merge-spell-persist"
 import { prepareSubclassUpserts } from "@/lib/import/subclass-upsert"
+import { prepareClassResourceUpserts } from "@/lib/import/class-resource-upsert"
+import { prepareCustomAbilityUpserts, type SharedAbilityOwnerLookups } from "@/lib/import/merge-shared-ability-rows"
+import { abilityOwnerTypes } from "@/lib/import/resolve-ability-attachment"
 
 export type Filter =
   | { op: "eq"; column: string; value: unknown }
@@ -69,6 +72,20 @@ export async function countRows(table: ResolvableTable, filters: Filter[] = []) 
   return Number(row?.value ?? 0)
 }
 
+export async function listCompendiumNames(table: CompendiumTable) {
+  if (table === "custom_abilities") {
+    const t = schema.tableMap.custom_abilities
+    return getDb().select({ id: t.id, name: t.name, source: t.source, attached_to_type: t.attached_to_type,
+      attached_to_id: t.attached_to_id, ability_role: t.ability_role }).from(t)
+  }
+  if (table === "subclasses") {
+    const t = schema.tableMap.subclasses
+    return getDb().select({ id: t.id, name: t.name, source: t.source, class_id: t.class_id }).from(t)
+  }
+  const t = schema.tableMap[table]
+  return getDb().select({ id: t.id, name: t.name, source: t.source }).from(t)
+}
+
 export async function listRows(
   table: ResolvableTable,
   options: { filters?: Filter[]; orders?: OrderBy[]; limit?: number } = {},
@@ -101,6 +118,27 @@ export async function insertRows(table: ResolvableTable, rows: Record<string, un
   const payload = withIds(rows)
   await db.insert(t).values(payload as never[])
   return payload.map(serializeRow)
+}
+
+export async function upsertClassResources(rows: Record<string, unknown>[], keepExistingForClasses?: ReadonlySet<string>) {
+  if (!rows.length) return 0
+  const parentIds = [...new Set(rows.map(row => String(row.class_id)))].sort()
+  return getDb().transaction(async tx => {
+    await tx.select({ id: schema.classes.id }).from(schema.classes)
+      .where(inArray(schema.classes.id, parentIds)).orderBy(schema.classes.id).for("update")
+    const stored = await tx.select().from(schema.classResources)
+      .where(inArray(schema.classResources.class_id, parentIds)).for("update")
+    const writes = prepareClassResourceUpserts(stored, rows, randomUUID, keepExistingForClasses)
+    for (const { row, insert } of writes) {
+      if (insert) {
+        await tx.insert(schema.classResources).values(row as typeof schema.classResources.$inferInsert)
+      } else {
+        const { id, created_at: _created, ...fields } = row
+        await tx.update(schema.classResources).set(fields).where(eq(schema.classResources.id, String(id)))
+      }
+    }
+    return writes.length
+  })
 }
 
 export async function upsertSubclasses(rows: Record<string, unknown>[], mergeClassIds?: ReadonlySet<string>) {
@@ -155,9 +193,44 @@ export async function clearTable(table: ResolvableTable) {
   await db.delete(t).where(sql`1=1`)
 }
 
-export async function upsertByName(table: CompendiumTable, rows: Record<string, unknown>[]) {
+async function upsertCustomAbilities(rows: Record<string, unknown>[], owners?: SharedAbilityOwnerLookups, updateExisting?: readonly string[]) {
+  if (!rows.length) return
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await getDb().transaction(async tx => {
+        // This schema has no composite identity index. Lock the catalog once per batch, including its insertion gaps.
+        const existing = await tx.select().from(schema.customAbilities).orderBy(schema.customAbilities.id).for("update")
+        const types = abilityOwnerTypes(rows)
+        const lookups = owners ?? {
+          classes: await tx.select({id: schema.classes.id, name: schema.classes.name, source: schema.classes.source}).from(schema.classes),
+          subclasses: await tx.select({id: schema.subclasses.id, class_id: schema.subclasses.class_id, name: schema.subclasses.name, source: schema.subclasses.source}).from(schema.subclasses),
+          species: types.has("species") ? await tx.select({id: schema.species.id, name: schema.species.name, source: schema.species.source}).from(schema.species) : undefined,
+          backgrounds: types.has("background") ? await tx.select({id: schema.backgrounds.id, name: schema.backgrounds.name, source: schema.backgrounds.source}).from(schema.backgrounds) : undefined,
+          feats: types.has("feat") ? await tx.select({id: schema.feats.id, name: schema.feats.name, source: schema.feats.source}).from(schema.feats) : undefined,
+          equipment: types.has("item") ? await tx.select({id: schema.equipment.id, name: schema.equipment.name, source: schema.equipment.source}).from(schema.equipment) : undefined,
+          spells: types.has("spell") ? await tx.select({id: schema.spells.id, name: schema.spells.name, source: schema.spells.source}).from(schema.spells) : undefined,
+          abilities: types.has("ability") ? existing : undefined,
+        }
+        const writes = prepareCustomAbilityUpserts(serializeRows(existing), rows, lookups, randomUUID, updateExisting)
+        for (const {row, insert} of writes) {
+          const {id, created_at: _created, updated_at: _updated, ...fields} = row
+          if (insert) await tx.insert(schema.customAbilities).values({ ...fields, id } as typeof schema.customAbilities.$inferInsert)
+          else await tx.update(schema.customAbilities).set({...fields, updated_at: new Date()}).where(eq(schema.customAbilities.id, String(id)))
+        }
+      }, {isolationLevel: "repeatable read"})
+    } catch (error) {
+      // Concurrent first inserts can both obtain an empty InnoDB gap lock. Replay the rolled-back transaction.
+      const mysqlError = (error as {cause?: {code?: string}})?.cause ?? error as {code?: string}
+      if (attempt >= 2 || mysqlError?.code !== "ER_LOCK_DEADLOCK") throw error
+    }
+  }
+}
+
+export async function upsertByName(table: CompendiumTable, rows: Record<string, unknown>[],
+  abilityOwners?: SharedAbilityOwnerLookups, updateExistingAbilities?: readonly string[]) {
   if (!isCompendiumTable(table)) throw new Error(`Upsert by name not supported for ${table}`)
   if (table === "subclasses") return upsertSubclasses(rows)
+  if (table === "custom_abilities") return upsertCustomAbilities(rows, abilityOwners, updateExistingAbilities)
   const t = getTable(table) as (typeof schema.tableMap)[CompendiumTable]
   const db = getDb()
   for (const row of rows) {

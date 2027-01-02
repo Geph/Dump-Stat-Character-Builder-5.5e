@@ -61,10 +61,7 @@ export function FeatModifierChoicePicker({
     <MultiSelectChoices
       title={`${feat.name}: ${feat.choices.category || "Choose a benefit"}`}
       hint={`Choose ${feat.choices.count}`}
-      options={resolvedOptions.map((option) => ({
-        name: option.name,
-        description: option.description,
-      }))}
+      options={resolvedOptions}
       maxCount={feat.choices.count}
       selected={selected}
       onChange={onChange}

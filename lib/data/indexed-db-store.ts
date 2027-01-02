@@ -10,6 +10,9 @@ import { attachClassResourcesToClass } from "@/lib/compendium/resolve-class-reso
 import { unionSpellClassNames } from "@/lib/import/class-spell-lists"
 import { mergeSpellRowForPersist } from "@/lib/import/merge-spell-persist"
 import { prepareSubclassUpserts } from "@/lib/import/subclass-upsert"
+import { prepareClassResourceUpserts } from "@/lib/import/class-resource-upsert"
+import { prepareCustomAbilityUpserts, type SharedAbilityOwnerLookups } from "@/lib/import/merge-shared-ability-rows"
+import { abilityOwnerTypes } from "@/lib/import/resolve-ability-attachment"
 
 const DB_NAME = "dump-stat"
 /** Bump when COMPENDIUM_TABLES or app stores gain a new store (v6: parties + character_snapshots). */
@@ -108,7 +111,7 @@ function openDbAtVersion(version: number): Promise<IDBDatabase> {
   })
 }
 
-function openDb(): Promise<IDBDatabase> {
+export function openDb(): Promise<IDBDatabase> {
   if (dbPromise) return dbPromise
   dbPromise = openDbAtVersion(DB_VERSION).catch((error) => {
     dbPromise = null
@@ -138,6 +141,33 @@ async function putRows(storeName: StoreName, rows: Record<string, unknown>[]): P
     }
     tx.oncomplete = () => resolve()
     tx.onerror = () => reject(tx.error ?? new Error("Write failed"))
+  })
+}
+
+export async function upsertClassResources(
+  rows: Record<string, unknown>[],
+  keepExistingForClasses?: ReadonlySet<string>,
+): Promise<number> {
+  if (!rows.length) return 0
+  const db = await openDb()
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction("class_resources", "readwrite")
+    const store = tx.objectStore("class_resources")
+    const request = store.getAll()
+    let count = 0
+    request.onsuccess = () => {
+      try {
+        const writes = prepareClassResourceUpserts(request.result, rows, newId, keepExistingForClasses)
+        const now = new Date().toISOString()
+        for (const { row } of writes) store.put({ ...row, created_at: row.created_at ?? now, updated_at: now })
+        count = writes.length
+      } catch (error) {
+        tx.abort()
+        reject(error)
+      }
+    }
+    tx.oncomplete = () => resolve(count)
+    tx.onabort = () => reject(tx.error ?? new Error("Class resource update aborted"))
   })
 }
 
@@ -264,11 +294,52 @@ async function attachCharacterRelations(
   return out
 }
 
+async function upsertCustomAbilities(
+  rows: Record<string, unknown>[], owners?: SharedAbilityOwnerLookups, updateExisting?: readonly string[],
+): Promise<Record<string, unknown>[]> {
+  if (!rows.length) return []
+  const types = abilityOwnerTypes(rows)
+  const lookups = owners ?? {
+    classes: await getAllFromStore("classes"), subclasses: await getAllFromStore("subclasses"),
+    species: types.has("species") ? await getAllFromStore("species") : undefined,
+    backgrounds: types.has("background") ? await getAllFromStore("backgrounds") : undefined,
+    feats: types.has("feat") ? await getAllFromStore("feats") : undefined,
+    equipment: types.has("item") ? await getAllFromStore("equipment") : undefined,
+    spells: types.has("spell") ? await getAllFromStore("spells") : undefined,
+  }
+  const db = await openDb()
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction("custom_abilities", "readwrite")
+    const store = tx.objectStore("custom_abilities")
+    const read = store.getAll()
+    const saved: Record<string, unknown>[] = []
+    read.onsuccess = () => {
+      try {
+        const now = new Date().toISOString()
+        if (!owners && types.has("ability")) lookups.abilities = read.result
+        for (const {row, insert} of prepareCustomAbilityUpserts(read.result, rows, lookups, newId, updateExisting)) {
+          const payload = {...row, created_at: row.created_at ?? now, updated_at: now}
+          if (insert) store.add(payload)
+          else store.put(payload)
+          saved.push(payload)
+        }
+      } catch (error) {
+        tx.abort()
+        reject(error)
+      }
+    }
+    tx.oncomplete = () => resolve(saved)
+    tx.onabort = () => reject(tx.error ?? new Error("Ability update aborted"))
+  })
+}
+
 async function upsertByName(
   storeName: CompendiumTable,
   rows: Record<string, unknown>[],
+  abilityOwners?: SharedAbilityOwnerLookups, updateExistingAbilities?: readonly string[],
 ): Promise<Record<string, unknown>[]> {
   if (storeName === "subclasses") return upsertSubclasses(rows)
+  if (storeName === "custom_abilities") return upsertCustomAbilities(rows, abilityOwners, updateExistingAbilities)
   const existing = await getAllFromStore(storeName)
   const byName = new Map(existing.map((r) => [String(r.name), r]))
   const saved: Record<string, unknown>[] = []

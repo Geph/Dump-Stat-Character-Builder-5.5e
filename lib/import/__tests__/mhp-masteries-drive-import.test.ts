@@ -72,14 +72,20 @@ describe.skipIf(!hasDriveFixture)("Mage Hand Press mastery library import", () =
     expect(reviewRows.every((row) => row.status === "structural")).toBe(true)
   })
 
-  it.skipIf(!CRAFTSMAN_PATH)("stays correctly typed when merged before the Craftsman class", () => {
+  it.skipIf(!CRAFTSMAN_PATH)("retains both the compendium and class-owned versions even when they specify the same proposal ID", () => {
     const library = parseImportContentJson(readFileSync(PATH!, "utf8"))!
     const craftsman = parseImportContentJson(readFileSync(CRAFTSMAN_PATH!, "utf8"))!
     const merged = applyImportEnrichmentPresets(combineImportContents([library, craftsman]))
     const proposals = collectImportProposals(merged).customAbilities.filter(
       (row) => row.abilityRole === "weapon_mastery",
     )
-    expect(proposals).toHaveLength(19)
-    expect(new Set(proposals.map((row) => row.name)).size).toBe(19)
+    const shared = proposals.filter(row => row.sourceType === "compendium")
+    const craftsmanVersions = proposals.filter(row => row.sourceType === "class" && row.sourceName === "Craftsman")
+    expect(shared).toHaveLength(19)
+    expect(craftsmanVersions.map(row => row.name).sort()).toEqual(shared.map(row => row.name).sort())
+    expect(new Set(proposals.map(row => row.id)).size).toBe(38)
+    expect(shared.find(row => row.name === "Shift")?.eligible_classes).toContain("Dancer")
+    expect(craftsmanVersions.find(row => row.name === "Shift")?.description)
+      .not.toBe(shared.find(row => row.name === "Shift")?.description)
   })
 })

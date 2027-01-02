@@ -54,7 +54,7 @@ type ClassAbilitiesStepProps = {
   compactPickerLayout: "default" | "compact"
   skillPickerLayout: "default" | "compact" | "visual"
   cardViewMode: "dense" | "cinematic"
-  weaponMasteryDescriptions: Record<string, string>
+  weaponMasteryDescriptionsByClass: Record<string, Record<string, string>>
   skillPickSources: SkillPickSource[]
   customSkillIconByName?: Record<string, string>
   modifierPlayerChoiceSlots: ModifierPlayerChoiceSlot[]
@@ -110,7 +110,7 @@ export function ClassAbilitiesStepPanel(props: ClassAbilitiesStepProps) {
     compactPickerLayout,
     skillPickerLayout,
     cardViewMode,
-    weaponMasteryDescriptions,
+    weaponMasteryDescriptionsByClass,
     skillPickSources,
     customSkillIconByName,
     modifierPlayerChoiceSlots,
@@ -196,7 +196,7 @@ export function ClassAbilitiesStepPanel(props: ClassAbilitiesStepProps) {
               skillPickerLayout={skillPickerLayout}
               compactPickerLayout={compactPickerLayout}
               customSkillIconByName={customSkillIconByName}
-              weaponMasteryDescriptions={weaponMasteryDescriptions}
+              weaponMasteryDescriptionsByClass={weaponMasteryDescriptionsByClass}
               cardViewMode={cardViewMode}
               featureChoiceCountBonuses={featureChoiceCountBonuses}
               featureChoiceOptionGrants={featureChoiceOptionGrants}

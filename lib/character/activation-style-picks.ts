@@ -1,4 +1,5 @@
 import { featureChoiceKey } from "@/lib/builder/choices"
+import { preferredAbilityCandidate } from "@/lib/builder/ability-choice-resolution"
 import type { CharacterClassDetail } from "@/lib/character/character-classes"
 import {
   DEFAULT_DANCER_DANCE_STYLES,
@@ -30,6 +31,7 @@ function descriptionForStyle(
   name: string,
   feature: Feature | undefined,
   customAbilities: CustomAbility[] | undefined,
+  owner: CharacterClassDetail,
 ): string | null {
   const needle = normalizeDanceStyleName(name)
   const inline = (feature?.choices?.options ?? []).find(
@@ -48,8 +50,10 @@ function descriptionForStyle(
     if (role === "weapon_mastery") return false
     return role === "upgrade" || !role
   })
-  const preferred =
-    upgrades.find((ability) => ability.ability_role === "upgrade") ?? upgrades[0]
+  const preferred = preferredAbilityCandidate(upgrades, [{
+    classIds: [owner.row.class_id], classNames: owner.class ? [owner.class.name] : [],
+    subclassId: owner.row.subclass_id, subclassName: owner.subclass?.name, source: owner.class?.source,
+  }], "upgrade")
   if (preferred?.description?.trim()) return preferred.description.trim()
   return fallback?.description ?? null
 }
@@ -97,12 +101,12 @@ function collectDanceStyleOptions(params: {
       )
       if (tableCount > chooseCount) chooseCount = tableCount
       for (const style of DEFAULT_DANCER_DANCE_STYLES) {
-        push(style.name, descriptionForStyle(style.name, feature, params.customAbilities))
+        push(style.name, descriptionForStyle(style.name, feature, params.customAbilities, entry))
       }
       const picks =
         params.featureChoicePicks?.[featureChoiceKey(classId, feature.name, feature.level)] ?? []
       for (const pick of picks) {
-        const description = descriptionForStyle(pick, feature, params.customAbilities)
+        const description = descriptionForStyle(pick, feature, params.customAbilities, entry)
         // Skip stale builder picks that only collide with weapon mastery names (e.g. Shift).
         if (!description) continue
         push(pick, description)

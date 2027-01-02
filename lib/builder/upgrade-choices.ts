@@ -2,7 +2,8 @@ import { isBombFormulaAbility } from "@/lib/builder/aggregate-bomb-formulas"
 import { isDiscoveryAbility } from "@/lib/builder/aggregate-discoveries"
 import { isChoiceOptionEligible } from "@/lib/builder/choice-option-eligibility"
 import type { ChoicePrerequisiteContext } from "@/lib/builder/choice-prerequisite"
-import { customAbilityMatchesClass } from "@/lib/builder/class-ability-match"
+import { customAbilityMatchesClass, type ClassAbilityMatchTarget } from "@/lib/builder/class-ability-match"
+import { resolveAbilityChoice, namedAbilityOptions } from "./ability-choice-resolution"
 import type { CustomAbility } from "@/lib/types"
 
 function normalizeName(value: string): string {
@@ -12,9 +13,9 @@ function normalizeName(value: string): string {
 export function upgradeAbilitiesForClass(
   customAbilities: CustomAbility[],
   classNames: string[],
-  options?: { subclassName?: string | null; classIds?: string[] },
+  options?: Omit<ClassAbilityMatchTarget, "classNames">,
 ): CustomAbility[] {
-  const targets = { classNames, classIds: options?.classIds }
+  const targets = { ...options, classNames }
   return customAbilities.filter((ability) => {
     if (ability.ability_role !== "upgrade" && ability.ability_role !== "weapon_mastery") return false
     if (isBombFormulaAbility(ability)) return false
@@ -51,25 +52,26 @@ export function aggregateUpgradeOptions(params: {
   selectedUpgradeNames: string[]
   subclassName?: string | null
   classIds?: string[]
-}): { name: string; description: string; prerequisite?: string | null; repeatable?: boolean | null }[] {
-  const upgrades = upgradeAbilitiesForClass(params.customAbilities, params.classNames, {
-    subclassName: params.subclassName,
-    classIds: params.classIds,
-  })
+  subclassId?: string | null
+  source?: string | null
+}): { name: string; value?: string; description: string; prerequisite?: string | null; repeatable?: boolean | null }[] {
+  const upgrades = namedAbilityOptions(upgradeAbilitiesForClass(params.customAbilities, params.classNames, params), params, params.selectedUpgradeNames)
   const selected = params.selectedUpgradeNames
+  const selectedNames = selected.map(pick => params.customAbilities.find(row => row.id === pick)?.name ?? pick)
   const options: {
     name: string
+    value?: string
     description: string
     prerequisite?: string | null
     repeatable?: boolean | null
   }[] = []
 
-  for (const upgrade of upgrades) {
-    if (!isUpgradeEligible(upgrade, params.classLevel, { classNames: params.classNames, selectedAbilityNames: selected })) continue
+  for (const {row: upgrade, name, value} of upgrades) {
+    if (!isUpgradeEligible(upgrade, params.classLevel, { classNames: params.classNames, selectedAbilityNames: selectedNames })) continue
     const countInSelection = selected.filter((name) => normalizeName(name) === normalizeName(upgrade.name)).length
-    if (!upgrade.repeatable && countInSelection > 0) continue
+    if (!value && !upgrade.repeatable && countInSelection > 0) continue
     options.push({
-      name: upgrade.name,
+      name, ...(value ? {value} : {}),
       description: upgrade.description ?? "",
       prerequisite: upgrade.prerequisites,
       repeatable: upgrade.repeatable ?? false,
@@ -111,21 +113,20 @@ export function isWeaponMasteryEligibleForWeapon(
 }
 
 export function validateUpgradeSelectionChange(params: {
+  scope?: ClassAbilityMatchTarget
   next: string[]
   customAbilities: CustomAbility[]
   classLevel: number
 }): { ok: true } | { ok: false; message: string } {
-  const upgradeByName = new Map(
-    params.customAbilities
-      .filter((row) => row.ability_role === "upgrade" || row.ability_role === "weapon_mastery")
-      .map((row) => [normalizeName(row.name), row]),
-  )
+  const scope = params.scope
+  const pool = scope ? upgradeAbilitiesForClass(params.customAbilities, scope.classNames, scope)
+    : params.customAbilities.filter(row => row.ability_role === "upgrade" || row.ability_role === "weapon_mastery")
 
   const counts = new Map<string, number>()
   for (const name of params.next) {
-    const upgrade = upgradeByName.get(normalizeName(name))
+    const upgrade = resolveAbilityChoice(name, pool, scope ? [scope] : [])
     if (!upgrade) continue
-    if (!isUpgradeEligible(upgrade, params.classLevel, { selectedAbilityNames: params.next })) {
+    if (!isUpgradeEligible(upgrade, params.classLevel, { selectedAbilityNames: params.next.map(pick => pool.find(row => row.id === pick)?.name ?? pick) })) {
       return { ok: false, message: `${name} is not available with your current prerequisites.` }
     }
     if (upgrade.repeatable) {

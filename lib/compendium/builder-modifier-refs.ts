@@ -21,6 +21,8 @@ import {
   abilityNameIsSelected,
   collectSelectedCustomAbilityNames,
   filterUnlockedCustomAbilities,
+  resolvePickedAbilityIds,
+  abilityPickOwners,
 } from "@/lib/builder/picked-custom-abilities"
 import {
   effectiveLinkedModifiers,
@@ -526,7 +528,12 @@ export function collectBuilderModifierRefIds(params: {
     grantedCustomAbilityNames: grantedFromFeatures,
   })
 
-  const unlockedAbilities = filterUnlockedCustomAbilities(customAbilities, selectedAbilityNames)
+  const owners = abilityPickOwners(classLevels, classes, subclasses, subclassByClassId)
+  const pickedIds = resolvePickedAbilityIds(customAbilities, {
+    owners,
+    featureChoicePicks, featChoicePicks, grantedCustomAbilityNames: grantedFromFeatures,
+  })
+  const unlockedAbilities = filterUnlockedCustomAbilities(customAbilities, selectedAbilityNames, pickedIds, owners)
 
   const customAbilityMods = unlockedAbilities.flatMap((ability) => {
     if (featureChoiceAppliesToCompanion(ability)) return []

@@ -29,6 +29,7 @@ import { cn } from "@/lib/utils"
 
 type ChoiceOption = {
   name: string
+  value?: string
   description?: string
   prerequisite?: string | null
   /** e.g. discipline name or "General Talent" for pooled psionic talents */
@@ -235,7 +236,7 @@ export function MultiSelectChoices({
 
   // Selected entries that aren't in the option list are custom additions; show them too.
   // Locked grants also appear even when absent from the option catalog.
-  const optionNames = new Set(options.map((option) => option.name))
+  const optionNames = new Set(options.map((option) => option.value ?? option.name))
   const displayOptions: ChoiceOption[] = [
     ...options,
     ...lockedOptions
@@ -351,8 +352,9 @@ export function MultiSelectChoices({
       : "grid min-w-0 grid-cols-1 sm:grid-cols-2 gap-2"
 
   const renderOption = (option: ChoiceOption) => {
-    const locked = isLockedName(option.name)
-    const isSelected = locked || freeSelected.includes(option.name)
+    const value = option.value ?? option.name
+    const locked = isLockedName(value)
+    const isSelected = locked || freeSelected.includes(value)
     const isTakenElsewhere = !isSelected && isUnavailableName(option.name)
     const isDisabled =
       locked || isTakenElsewhere || (!isSelected && freeSelected.length >= maxCount)
@@ -368,14 +370,14 @@ export function MultiSelectChoices({
 
     return (
       <div
-        key={option.name}
+        key={value}
         className={canShowInfo || !compact ? "flex min-w-0 items-stretch gap-1" : undefined}
       >
         <button
           type="button"
           disabled={isDisabled && !isSelected}
           onMouseDown={(event) => event.preventDefault()}
-          onClick={() => toggle(option.name)}
+          onClick={() => toggle(value)}
           className={`${compact ? "w-full px-2.5 py-1.5" : visual ? "flex-1 p-2.5" : "flex-1 p-2"} rounded-lg border-2 text-left transition-all ${
             isSelected
               ? accentClass

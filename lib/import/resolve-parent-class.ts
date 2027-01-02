@@ -93,7 +93,8 @@ export function resolveParentClassRow<T extends { id: string; name: string }>(
     options,
   )
   if (!resolvedName) return null
-  return candidates.find((row) => classNamesMatch(row.name, resolvedName)) ?? null
+  const matches = candidates.filter((row) => classNamesMatch(row.name, resolvedName))
+  return matches.length === 1 ? matches[0]! : null
 }
 
 /**

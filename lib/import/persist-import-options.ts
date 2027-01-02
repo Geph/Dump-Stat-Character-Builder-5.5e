@@ -9,9 +9,9 @@ export type PersistImportOptions = {
    * prefer_same_source_replacements on the imported classes.
    */
   preferSameSourceReplacements?: boolean
-  /** Lowercased names to merge into existing rows instead of replacing them. */
+  /** Update by lowercased name, or by full stored identity for a reviewed custom ability. */
   updateExistingNames?: Partial<Record<ImportCollisionKind, string[]>>
-  /** Lowercased names the importer chose to overwrite (may replace source). */
+  /** Reviewed replacements use the same key format as updates. */
   overwriteExistingNames?: Partial<Record<ImportCollisionKind, string[]>>
 }
 

@@ -246,13 +246,13 @@ import {
 } from "@/lib/compendium/weapon-mastery-choice"
 import { resolveFeatureChoiceCount } from "@/lib/compendium/resolve-feature-choice-count"
 import {
-  abilityNameIsSelected,
-  collectSelectedCustomAbilityNames,
-  isPickGatedCustomAbility,
+  resolvePickedAbilityIds,
+  filterUnlockedCustomAbilities,
 } from "@/lib/builder/picked-custom-abilities"
 import { normalizeAsiAllocationsMap } from "@/lib/character/level-up-feat"
 import { catalogFeatPickIdsFromPicks } from "@/lib/builder/catalog-feat-options"
 import { collectKnownDisciplineNames } from "@/lib/builder/aggregate-psionic-talents"
+import { abilityPickLabel } from "@/lib/builder/ability-choice-resolution"
 import { filterCustomAbilitiesForCharacterSheet, filterFeatureTabCustomAbilities } from "@/lib/character/filter-sheet-custom-abilities"
 import {
   collectUpgradeSurfaceNames,
@@ -1891,37 +1891,20 @@ export default function CharacterSheetClient({ id }: { id: string }) {
     isMageHandPressClass(entry.class?.name ?? "", entry.class?.source),
   )
 
-  const hasMindRiderAbility = useMemo(() => {
-    if (!classDetails.some((entry) => /\bpsion\b/i.test(entry.class?.name ?? ""))) return false
-    if (!customAbilities.some((ability) => /^mind rider$/i.test(ability.name ?? ""))) return false
-    const selectedAbilityNames = collectSelectedCustomAbilityNames({
-      featureChoicePicks,
-      grantedCustomAbilityNames: derived?.grantedCustomAbilityNames,
-    })
-    return selectedAbilityNames.some((name) => /^mind rider$/i.test(name))
-  }, [
-    classDetails,
-    customAbilities,
-    featureChoicePicks,
-    derived?.grantedCustomAbilityNames,
-  ])
+  const pickedAbilityIds = useMemo(() => resolvePickedAbilityIds(customAbilities, {
+    owners: classDetails, featureChoicePicks, grantedCustomAbilityNames: derived?.grantedCustomAbilityNames,
+  }), [classDetails, customAbilities, featureChoicePicks, derived?.grantedCustomAbilityNames])
+  const hasMindRiderAbility = classDetails.some(entry => /\bpsion\b/i.test(entry.class?.name ?? "")) &&
+    customAbilities.some(ability => /^mind rider$/i.test(ability.name) && pickedAbilityIds.has(ability.id))
 
   const referencedSheetToggleIds = useMemo(
     () => {
-      const selectedAbilityNames = collectSelectedCustomAbilityNames({
-        featureChoicePicks,
-        grantedCustomAbilityNames: derived?.grantedCustomAbilityNames,
-      })
       const ids = collectReferencedSheetToggleIds({
         features: sheetClassFeatures,
         feats: characterFeats,
         originFeat,
         species: character?.species ?? null,
-        customAbilities: customAbilities.filter(
-          (ability) =>
-            !isPickGatedCustomAbility(ability) ||
-            abilityNameIsSelected(ability.name, selectedAbilityNames),
-        ),
+        customAbilities: filterUnlockedCustomAbilities(customAbilities, [], pickedAbilityIds, classDetails),
         magicItemPowers,
         extraActionNames: [
           ...spells.map((spell) => spell.name),
@@ -1938,8 +1921,8 @@ export default function CharacterSheetClient({ id }: { id: string }) {
       originFeat,
       character?.species,
       customAbilities,
-      featureChoicePicks,
-      derived?.grantedCustomAbilityNames,
+      pickedAbilityIds,
+      classDetails,
       magicItemPowers,
       spells,
       equipment,
@@ -2559,10 +2542,6 @@ export default function CharacterSheetClient({ id }: { id: string }) {
 
   const sheetCustomAbilities = useMemo(() => {
     if (!character) return []
-    const selectedAbilityNames = collectSelectedCustomAbilityNames({
-      featureChoicePicks,
-      grantedCustomAbilityNames: derived?.grantedCustomAbilityNames,
-    })
     const knownDisciplineNames = collectKnownDisciplineNames({
       customAbilities,
       featureChoicePicks,
@@ -2589,7 +2568,7 @@ export default function CharacterSheetClient({ id }: { id: string }) {
       equipmentIds: character.equipment_ids ?? [],
       equipmentCategories: equipment.map((item) => item.category),
       spellIds: character.spell_ids ?? [],
-      selectedAbilityNames,
+      selectedAbilityIds: pickedAbilityIds,
       knownDisciplineNames,
     })
     return applyCustomAbilityModifications(visible, derived?.customAbilityModifications ?? [])
@@ -2601,6 +2580,7 @@ export default function CharacterSheetClient({ id }: { id: string }) {
     originFeat,
     equipment,
     featureChoicePicks,
+    pickedAbilityIds,
     derived?.grantedCustomAbilityNames,
     derived?.customAbilityModifications,
   ])
@@ -3278,6 +3258,7 @@ export default function CharacterSheetClient({ id }: { id: string }) {
 
   const choiceLabelByPickId = useMemo(() => {
     const labels: Record<string, string> = {}
+    for (const ability of sheetCustomAbilities) labels[ability.id] = abilityPickLabel(ability)
     for (const feat of characterFeats) {
       if (feat.id && feat.name?.trim()) labels[feat.id] = feat.name.trim()
     }
@@ -3285,7 +3266,7 @@ export default function CharacterSheetClient({ id }: { id: string }) {
       labels[originFeat.id] = originFeat.name.trim()
     }
     return labels
-  }, [characterFeats, originFeat])
+  }, [sheetCustomAbilities, characterFeats, originFeat])
 
   const speciesTraitPicks = useMemo(
     () => normalizeBuilderPicks(character?.builder_picks).species_trait_picks ?? {},
@@ -3295,16 +3276,11 @@ export default function CharacterSheetClient({ id }: { id: string }) {
   const choiceDescriptionByName = useMemo(
     () =>
       buildChoiceDescriptionLookup([
-        ...customAbilities.map((ability) => ({
-          name: ability.name,
-          description: ability.description,
-          ability_role: ability.ability_role,
-          linked_modifiers: ability.linked_modifiers,
-        })),
+        ...sheetCustomAbilities.flatMap(ability => [ability, {...ability, name: abilityPickLabel(ability)}]),
         ...characterFeats,
         ...(originFeat ? [originFeat] : []),
       ]),
-    [customAbilities, characterFeats, originFeat],
+    [sheetCustomAbilities, characterFeats, originFeat],
   )
 
   const featureTabSections = useMemo(
@@ -3348,7 +3324,7 @@ export default function CharacterSheetClient({ id }: { id: string }) {
     const actionNames = new Set<string>()
     for (const action of sheetActions) {
       if (action.customAbilityId) actionIds.add(action.customAbilityId)
-      if (action.name.trim()) actionNames.add(action.name.trim().toLowerCase())
+      if (!action.customAbilityId && action.name.trim()) actionNames.add(action.name.trim().toLowerCase())
     }
     return filterFeatureTabCustomAbilities(sheetCustomAbilities, {
       sheetActionCustomAbilityIds: actionIds,

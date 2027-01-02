@@ -6,6 +6,7 @@
 
 import { sanitizeHomebrewImportJson } from "@/lib/import/homebrew-import-ops/sanitize-import"
 import type { WiringFinding } from "@/lib/import/homebrew-import-ops/wiring-rules"
+import { customAbilityIdentity, normalizeAbilityKey } from "@/lib/compendium/custom-ability-identity"
 
 type JsonRecord = Record<string, unknown>
 
@@ -15,14 +16,6 @@ function asRecord(value: unknown): JsonRecord | null {
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T
-}
-
-function normalizeName(name: string): string {
-  return name
-    .replace(/\s*\[[^\]]*\]\s*/g, " ")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim()
 }
 
 /** Pull custom ability rows from any of the shapes we see on Drive / LLM output. */
@@ -57,10 +50,7 @@ export function isAbilityCatalogPayload(content: unknown): boolean {
 }
 
 export function abilityMergeKey(row: JsonRecord): string {
-  const name = normalizeName(String(row.name ?? ""))
-  const role = normalizeName(String(row.ability_role ?? ""))
-  const source = normalizeName(String(row.source_name ?? row.source_type ?? ""))
-  return `${name}::${role}::${source}`
+  return normalizeAbilityKey(row.name) ? customAbilityIdentity(row) : ""
 }
 
 function descriptionLength(row: JsonRecord): number {
@@ -74,11 +64,11 @@ export function mergeAbilityRows(baseRows: JsonRecord[], incomingRows: JsonRecor
   const byKey = new Map<string, JsonRecord>()
   for (const row of baseRows) {
     const key = abilityMergeKey(row)
-    if (!key.startsWith("::")) byKey.set(key, clone(row))
+    if (key) byKey.set(key, clone(row))
   }
   for (const incoming of incomingRows) {
     const key = abilityMergeKey(incoming)
-    if (key.startsWith("::")) continue
+    if (!key) continue
     const prior = byKey.get(key)
     if (!prior) {
       byKey.set(key, clone(incoming))

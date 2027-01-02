@@ -304,15 +304,18 @@ export function lookupChoiceDescription(
   const raw = lookup[name.trim().toLowerCase()] ?? lookup[normalizeChoiceName(name)]
   if (!raw) return ""
   if (typeof raw === "string") return raw.trim()
+  const uniqueDescription = (entries: ChoiceDescriptionEntry[]) => {
+    const descriptions = [...new Set(entries.map(entry => entry.description.trim()).filter(Boolean))]
+    return descriptions.length === 1 ? descriptions[0] : ""
+  }
   if (preferredRoles.length) {
     for (const role of preferredRoles) {
-      const match = raw.find((entry) => entry.role === role)
-      if (match?.description.trim()) return match.description.trim()
+      const matches = raw.filter(entry => entry.role === role)
+      if (matches.length) return uniqueDescription(matches)
     }
-    const unroled = raw.find((entry) => !entry.role?.trim() && entry.description.trim())
-    return unroled?.description.trim() ?? ""
+    return uniqueDescription(raw.filter(entry => !entry.role?.trim()))
   }
-  return raw[0]?.description.trim() ?? ""
+  return uniqueDescription(raw)
 }
 
 type ChoiceDescriptionItem = {

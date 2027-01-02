@@ -6,6 +6,7 @@ import {
   weaponMasteryPropertyNames,
 } from "@/lib/compendium/weapon-mastery"
 import { getWeaponMastery } from "@/lib/compendium/combat-stats"
+import { loadMageHandPressPack } from "@/lib/seed-packs/mage-hand-press/load"
 import {
   buildDefaultWeaponMasteryOptions,
   WEAPON_MASTERY_PROPERTIES_CATALOG_ID,
@@ -78,6 +79,30 @@ describe("weapon mastery", () => {
     const lookup = buildWeaponMasteryDescriptionsLookup(buildDefaultWeaponMasteryOptions())
     expect(lookup.Cleave).toMatch(/second creature/)
     expect(lookup.Explode).toBeUndefined()
+  })
+
+  it("prefers the owning class's Shift and falls back to the compendium reference regardless of seed order", () => {
+    const variants = loadMageHandPressPack().files.flatMap(file => (file.abilities ?? [])
+      .filter(row => row.name === "Shift")
+      .map(row => ({
+        id: row.source_name ?? "generic", name: row.name, description: row.description, source: row.source,
+        ability_role: row.ability_role, eligible_classes: row.eligible_classes,
+        attached_to_type: row.source_type === "class" ? "class" : null, attached_to_id: row.source_name,
+      }) as CustomAbility))
+    expect(variants).toHaveLength(3)
+    const dancer = {classNames: ["Dancer"], source: "Mage Hand Press"}
+    const craftsman = {classNames: ["Craftsman"], source: "Mage Hand Press"}
+    for (const rows of [variants, [...variants].reverse()]) {
+      const reference = (scopes: typeof dancer[]) => weaponMasteryCatalogEntriesFromAbilities(rows, scopes)[0]
+      expect(reference([dancer]).description).toBe(variants.find(row => row.id === "Dancer")!.description)
+      expect(reference([craftsman]).description).toBe(variants.find(row => row.id === "Craftsman")!.description)
+      for (const scopes of [[], [{classNames: ["Wizard"], source: "SRD"}], [dancer, craftsman]]) {
+        expect(reference(scopes).id).toBe("cat_weapon_mastery_generic")
+      }
+      const loneDancer = rows.filter(row => row.id === "Dancer")
+      expect(weaponMasteryCatalogEntriesFromAbilities(loneDancer, [craftsman])).toEqual([])
+      expect(weaponMasteryCatalogEntriesFromAbilities(loneDancer)).toEqual([])
+    }
   })
 
   it("seeds default catalog entries with stable ids and summaries", () => {

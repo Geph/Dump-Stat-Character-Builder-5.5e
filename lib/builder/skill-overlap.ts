@@ -125,6 +125,7 @@ export function mergeSkillProficiencyNames(
 }
 
 export type SkillChoiceOption = {
+  value?: string
   name: string
   description?: string
 }

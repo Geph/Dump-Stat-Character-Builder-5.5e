@@ -3,6 +3,9 @@ import { aggregateDiscoveryOptions } from "@/lib/builder/aggregate-discoveries"
 import { aggregateKnackOptions } from "@/lib/builder/knack-choices"
 import { aggregateUpgradeOptions } from "@/lib/builder/upgrade-choices"
 import { filterChoiceOptionsByEligibility, isCustomAbilityEligible } from "@/lib/builder/choice-option-eligibility"
+import { featureAbilityRole, resolveAbilityChoice, namedAbilityOptions } from "./ability-choice-resolution"
+import type { ClassAbilityMatchTarget } from "./class-ability-match"
+import { featureChoiceKey } from "./choices"
 import type { ChoicePrerequisiteContext } from "@/lib/builder/choice-prerequisite"
 import type { CustomAbility, Equipment, Feature, FeatureChoice } from "@/lib/types"
 import {
@@ -32,12 +35,14 @@ function disciplinePickNames(
   const names: string[] = []
   for (const [key, picks] of Object.entries(featureChoicePicks)) {
     if (/discipline/i.test(key)) {
-      names.push(...picks)
+      names.push(...picks.map(pick => disciplineAbilities.find(row => row.id === pick)?.name ?? pick))
       continue
     }
     // Feat picks (e.g. Psionic Adept) store package names without "discipline" in the key.
     for (const pick of picks) {
-      if (disciplineAbilities.some((ability) => namesMatch(ability.name, pick))) {
+      const byId = disciplineAbilities.find(row => row.id === pick)
+      if (byId) names.push(byId.name)
+      else if (disciplineAbilities.some((ability) => namesMatch(ability.name, pick))) {
         names.push(pick)
       }
     }
@@ -111,18 +116,20 @@ function talentOptionsFromDiscipline(ability: CustomAbility): FeatureChoice["opt
 /** General Psionic Talents pool (class talents), independent of known disciplines. */
 export function aggregateGeneralPsionicTalentOptions(
   customAbilities: CustomAbility[],
+  scope?: ClassAbilityMatchTarget,
 ): FeatureChoice["options"] {
-  const fromPool = customAbilities.find(
+  const pools = customAbilities.filter(
     (row) =>
       row.ability_role === "talent_pool" && /general\s+psionic\s+talents/i.test(row.name),
   )
+  const fromPool = pools.length === 1 ? pools[0] : resolveAbilityChoice("General Psionic Talents", pools, scope ? [scope] : [])
   if (fromPool?.choices?.options?.length) {
     return fromPool.choices.options.map((option) => ({
       ...option,
       sourceLabel: option.sourceLabel ?? "General Talent",
       level_requirement:
         option.level_requirement ??
-        customAbilities.find((row) => namesMatch(row.name, option.name))?.level_requirement ??
+        resolveAbilityChoice(option.name, customAbilities, scope ? [scope] : [], "class_talent")?.level_requirement ??
         null,
     }))
   }
@@ -183,21 +190,25 @@ export function aggregatePsionicTalentOptions(params: {
   }
 
   if (known.length) {
-    for (const ability of params.customAbilities) {
-      if (!isDisciplinePackageAbility(ability)) continue
-      const matchesKnown = known.some((pick) => namesMatch(ability.name, pick))
-      if (!matchesKnown) continue
+    const disciplines = params.customAbilities.filter(isDisciplinePackageAbility)
+    const picks = new Set(Object.values(params.featureChoicePicks).flat())
+    for (const name of known) {
+      const candidates = disciplines.filter(row => namesMatch(row.name, name))
+      const explicit = candidates.filter(row => picks.has(row.id))
+      const resolved = resolveAbilityChoice(name, candidates, [params]) ?? resolveAbilityChoice(name, candidates)
+      for (const ability of explicit.length ? explicit : resolved ? [resolved] : []) {
 
-      for (const option of talentOptionsFromDiscipline(ability)) {
-        pushUnique({
-          ...option,
-          sourceLabel: option.sourceLabel ?? ability.name.trim(),
-        })
+        for (const option of talentOptionsFromDiscipline(ability)) {
+          pushUnique({
+            ...option,
+            sourceLabel: option.sourceLabel ?? ability.name.trim(),
+          })
+        }
       }
     }
   }
 
-  for (const option of aggregateGeneralPsionicTalentOptions(params.customAbilities)) {
+  for (const option of aggregateGeneralPsionicTalentOptions(params.customAbilities, params)) {
     pushUnique({
       ...option,
       sourceLabel: option.sourceLabel ?? "General Talent",
@@ -218,6 +229,8 @@ export type ResolveFeatureChoiceOptionsParams = {
   classNames: string[]
   /** Persisted class UUIDs — custom abilities attach by id after import. */
   classIds?: string[]
+  subclassId?: string | null
+  source?: string | null
   classLevel?: number
   equipmentCatalog?: Equipment[]
   /** Class weapon proficiencies — scopes Weapon Mastery options (e.g. Rogue / Dancer). */
@@ -280,6 +293,7 @@ export function resolveFeatureChoiceOptions(
   if (!choices) return []
 
   const classLevel = params.classLevel ?? 20
+  const optionLibrary = { customAbilities: params.customAbilities, scope: params, role: featureAbilityRole(feature) }
   const knownDisciplines = collectKnownDisciplineNames({
     customAbilities: params.customAbilities,
     featureChoicePicks: params.featureChoicePicks,
@@ -295,15 +309,13 @@ export function resolveFeatureChoiceOptions(
   }), abilityScores: params.abilityScores, proficientSkills: params.proficientSkills,
     proficientTools: params.proficientTools, knownLanguages: params.knownLanguages }
   const filterOptions = (options: FeatureChoice["options"]) =>
-    filterChoiceOptionsByEligibility(options, prerequisiteContext, {
-      customAbilities: params.customAbilities,
-    })
+    filterChoiceOptionsByEligibility(options, prerequisiteContext, optionLibrary)
 
   if (
     (choices.resourceKey === "weapon_mastery" || isWeaponMasteryFeature(feature)) &&
     params.classNames[0]
   ) {
-    const masteryCatalogEntries = weaponMasteryCatalogEntriesFromAbilities(params.customAbilities)
+    const masteryCatalogEntries = weaponMasteryCatalogEntriesFromAbilities(params.customAbilities, [params])
     const merged = weaponMasteryOptionsForClass(
       params.classNames[0],
       params.equipmentCatalog ?? [],
@@ -346,18 +358,17 @@ export function resolveFeatureChoiceOptions(
   }
   if (choices.optionsSource === "class_talents") {
     const aggregated = filterOptions(
-      aggregateGeneralPsionicTalentOptions(params.customAbilities),
+      aggregateGeneralPsionicTalentOptions(params.customAbilities, params),
     )
     if (aggregated.length) return aggregated
     return filterOptions(choices.options ?? [])
   }
   if (choices.optionsSource === "class_disciplines") {
     const aggregated = filterOptions(
-      params.customAbilities
-        .filter((row) => isDisciplinePackageAbility(row))
-        .filter((row) => isCustomAbilityEligible(row, prerequisiteContext))
-        .map((row) => ({
-          name: row.name,
+      namedAbilityOptions(params.customAbilities.filter(isDisciplinePackageAbility), params, Object.values(params.featureChoicePicks).flat())
+        .filter(({row}) => isCustomAbilityEligible(row, prerequisiteContext))
+        .map(({row, name, value}) => ({
+          name, ...(value ? {value} : {}),
           description: row.description ?? "",
           prerequisite: row.prerequisites ?? null,
           level_requirement: row.level_requirement ?? null,
@@ -368,10 +379,7 @@ export function resolveFeatureChoiceOptions(
     return filterOptions(choices.options ?? [])
   }
   if (choices.optionsSource === "class_knacks") {
-    const knackKey = Object.keys(params.featureChoicePicks).find((key) => /knack|trick/i.test(key))
-    const selected = knackKey
-      ? (params.featureChoicePicks[knackKey] ?? [])
-      : Object.values(params.featureChoicePicks).flat()
+    const selected = selectedPoolPicks(feature, params, /knack|trick/i)
     return aggregateKnackOptions({
       abilityScores: params.abilityScores,
       proficientSkills: params.proficientSkills,
@@ -384,11 +392,12 @@ export function resolveFeatureChoiceOptions(
       selectedKnackNames: selected,
       knownSpellNames: params.knownSpellNames,
       subclassName: params.subclassName,
+      subclassId: params.subclassId,
+      source: params.source,
     })
   }
   if (choices.optionsSource === "class_upgrades") {
-    const upgradeKey = Object.keys(params.featureChoicePicks).find((key) => /upgrade/i.test(key))
-    const selected = upgradeKey ? (params.featureChoicePicks[upgradeKey] ?? []) : []
+    const selected = selectedPoolPicks(feature, params, /upgrade/i)
     return aggregateUpgradeOptions({
       customAbilities: params.customAbilities,
       classNames: params.classNames,
@@ -396,6 +405,8 @@ export function resolveFeatureChoiceOptions(
       classLevel,
       selectedUpgradeNames: selected,
       subclassName: params.subclassName,
+      subclassId: params.subclassId,
+      source: params.source,
     })
   }
   if (choices.optionsSource === "class_bomb_formulas") {
@@ -443,9 +454,20 @@ export function resolveFeatureChoiceOptions(
           ]
         : prerequisiteContext.selectedAbilityNames,
     },
-    { customAbilities: params.customAbilities },
+    optionLibrary,
   )
   return mergeFeatureChoiceOptionGrants(base, feature, params.optionGrants)
+}
+
+function selectedPoolPicks(feature: Feature, params: ResolveFeatureChoiceOptionsParams, legacyKey: RegExp): string[] {
+  const ids = params.classIds ?? []
+  for (const id of ids) {
+    const picks = params.featureChoicePicks[featureChoiceKey(id, feature.name, feature.level)]
+    if (picks) return picks
+  }
+  return Object.entries(params.featureChoicePicks)
+    .filter(([key]) => legacyKey.test(key) && (!ids.length || ids.some(id => key.startsWith(id + ":"))))
+    .flatMap(([, names]) => names)
 }
 
 

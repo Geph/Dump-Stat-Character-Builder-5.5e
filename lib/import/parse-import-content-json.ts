@@ -49,7 +49,7 @@ function countImportRows(content: ImportContent): number {
   )
 }
 
-function unwrapImportJsonCandidate(parsed: unknown): unknown {
+export function unwrapImportJsonCandidate(parsed: unknown): unknown {
   if (typeof parsed !== "object" || parsed === null) return parsed
   const record = parsed as unknown as Record<string, unknown>
   if (record.type === "import-content" && record.content) return record.content
@@ -81,10 +81,11 @@ function parseSingleImportContent(candidate: unknown): ImportContent | null {
 
 function parseImportContentArray(parsed: unknown[]): ImportContent | null {
   const parts: ImportContent[] = []
-  for (const item of parsed) {
+  for (const [index, item] of parsed.entries()) {
     const candidate = unwrapImportJsonCandidate(item)
     const content = parseSingleImportContent(candidate)
-    if (content) parts.push(content)
+    if (!content) throw new Error(`Import item ${index + 1} has no recognized compendium entries.`)
+    parts.push(content)
   }
   if (!parts.length) return null
   // combineImportContents auto-orders libraries before the class chapter.
@@ -133,8 +134,12 @@ export function parseImportContentJsonDetailed(raw: string): ParseImportContentJ
       lastParseError = parsed.error
       continue
     }
-    const content = contentFromParsed(parsed.value)
-    if (content) return { ok: true, content: sanitizeImportedCardArt(content) }
+    try {
+      const content = contentFromParsed(parsed.value)
+      if (content) return { ok: true, content: sanitizeImportedCardArt(content) }
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : "Could not combine these import entries." }
+    }
     return {
       ok: false,
       error:

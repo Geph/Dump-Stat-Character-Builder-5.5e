@@ -35,6 +35,8 @@ export function collectFeatPickSlotKeys(params: {
   for (const slot of getCustomAbilityFeatPickSlots({
     classLevels: params.classLevels,
     classes: params.classes,
+    subclasses: params.subclasses,
+    subclassByClassId: params.subclassByClassId,
     catalog: params.catalog,
     customAbilities: params.customAbilities ?? [],
     featureChoicePicks: params.featureChoicePicks,

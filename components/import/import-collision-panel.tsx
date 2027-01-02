@@ -1,5 +1,6 @@
 "use client"
 
+import { defaultResolutionFor } from "@/lib/import/import-collisions"
 import type {
   ImportCollision,
   ImportCollisionResolution,
@@ -26,10 +27,6 @@ const KIND_LABELS: Record<ImportCollision["kind"], string> = {
   background: "Background",
   ability: "Ability",
   language: "Language",
-}
-
-function defaultResolution(collision: ImportCollision): ImportCollisionResolution {
-  return collision.kind === "spell" ? "link" : "rename"
 }
 
 export function ImportCollisionPanel({
@@ -101,7 +98,7 @@ export function ImportCollisionPanel({
 
   const allKeepingExisting = collisions.every(
     (collision) =>
-      (resolutionMap[collision.id] ?? defaultResolution(collision)) ===
+      (resolutionMap[collision.id] ?? defaultResolutionFor(collision)) ===
       keepExistingResolution(collision),
   )
 
@@ -139,7 +136,7 @@ export function ImportCollisionPanel({
       <div className="space-y-3">
         {collisions.map((collision) => {
           const isSpell = collision.kind === "spell"
-          const rawResolution = resolutionMap[collision.id] ?? defaultResolution(collision)
+          const rawResolution = resolutionMap[collision.id] ?? defaultResolutionFor(collision)
           const resolution = isSpell && rawResolution === "skip" ? "link" : rawResolution
           const renameDisabled =
             resolution === "update" ||
@@ -159,6 +156,7 @@ export function ImportCollisionPanel({
                 <span>
                   Existing: <span className="text-foreground">{collision.existingName}</span>
                   {collision.existingSource ? ` (${collision.existingSource})` : ""}
+                  {collision.abilityLabel && <span className="block">{collision.abilityLabel}</span>}
                 </span>
               </div>
 

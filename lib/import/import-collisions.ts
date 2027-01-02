@@ -1,6 +1,10 @@
 import type { ImportContent } from "@/lib/import/content-schema"
 import { isCardArtOnlyImport } from "@/lib/import/apply-card-art-import"
 import { slugClassPrefix } from "@/lib/import/third-party-resources"
+import { customAbilityIdentity, type AbilityIdentityFields } from "@/lib/compendium/custom-ability-identity"
+import { createAbilityAttachmentResolver, type AbilityOwnerLibrary } from "./resolve-ability-attachment"
+import { sanitizeImportRowSource } from "./sanitize-import-source"
+import type { CollisionLibraryRow } from "./import-collision-library"
 
 export type ImportCollisionKind =
   | "class"
@@ -19,9 +23,12 @@ export type ImportCollision = {
   existingSource?: string | null
   suggestedName: string
   suggestedResourcePrefix?: string
+  abilityMatchKey?: string
+  abilityLabel?: string
 }
 
 export type ImportRenameMap = Record<string, string>
+type AbilityRenameListener = (before: AbilityIdentityFields, after: AbilityIdentityFields) => void
 
 export type ImportCollisionResolution = "update" | "overwrite" | "rename" | "link" | "skip"
 
@@ -38,12 +45,30 @@ const COLLISION_TABLES: { kind: ImportCollisionKind; key: keyof ImportContent }[
   { kind: "language", key: "languages" },
 ]
 
+export function importCollisionKinds(content?: ImportContent): ImportCollisionKind[] {
+  return COLLISION_TABLES.filter(({ key }) => {
+    if (!content) return true
+    const rows = content[key]
+    return Array.isArray(rows) && rows.length > 0
+  }).map(({ kind }) => kind)
+}
+
 function collisionId(kind: ImportCollisionKind, name: string): string {
   return `${kind}:${name.trim().toLowerCase()}`
 }
 
 export function importCollisionId(kind: ImportCollisionKind, name: string): string {
   return collisionId(kind, name)
+}
+
+function abilityCollisionId(row: AbilityIdentityFields): string {
+  return `ability:${customAbilityIdentity(row)}`
+}
+
+export function abilityReviewLabel(row: AbilityIdentityFields): string {
+  const context = [row.source_name ?? row.attached_to_id, row.parent_class_name, row.source_type ?? row.attached_to_type, row.ability_role, row.source]
+    .filter(value => typeof value === "string" && value.trim()).join(" · ")
+  return `Ability: ${row.name}${context ? ` (${context})` : ""}`
 }
 
 function suggestRenamedName(
@@ -78,10 +103,13 @@ function suggestRenamedName(
 
 export function buildImportCollisions(
   content: ImportContent,
-  existingByKind: Partial<Record<ImportCollisionKind, { name: string; source?: string | null }[]>>,
+  existingByKind: Partial<Record<ImportCollisionKind, CollisionLibraryRow[]>> & {abilityOwners?: AbilityOwnerLibrary},
+  materialSource = "Custom",
 ): ImportCollision[] {
   const collisions: ImportCollision[] = []
   const seen = new Set<string>()
+  const resolveAbility = createAbilityAttachmentResolver(existingByKind.abilityOwners ?? {classes: [], subclasses: []})
+  const existingAbilities = new Map((existingByKind.ability ?? []).map(row => [customAbilityIdentity(resolveAbility(row, true)), row]))
 
   for (const { kind, key } of COLLISION_TABLES) {
     const incoming = content[key]
@@ -96,6 +124,20 @@ export function buildImportCollisions(
     for (const row of incoming) {
       const name = String((row as { name: string }).name ?? "").trim()
       if (!name) continue
+      if (kind === "ability") {
+        const ability = row as NonNullable<ImportContent["abilities"]>[number]
+        const resolved = resolveAbility({...ability, source: sanitizeImportRowSource(ability.source, materialSource)})
+        const matchKey = customAbilityIdentity(resolved)
+        const existing = existingAbilities.get(matchKey)
+        const id = abilityCollisionId(ability)
+        if (existing && !seen.has(id)) {
+          seen.add(id)
+          collisions.push({ id, kind, incomingName: name, existingName: existing.name,
+            existingSource: existing.source, suggestedName: suggestRenamedName(name, kind),
+            abilityMatchKey: matchKey, abilityLabel: abilityReviewLabel(ability) })
+        }
+        continue
+      }
       const lower = name.toLowerCase()
       if (!existingNames.has(lower)) continue
       const id = collisionId(kind, name)
@@ -180,7 +222,7 @@ export function defaultCollisionResolutionMap(
       continue
     }
     // Existing spells should be matched/linked, not overwritten by import stubs.
-    map[collision.id] = collision.kind === "spell" ? "link" : "rename"
+    map[collision.id] = defaultResolutionFor(collision)
   }
   return map
 }
@@ -217,7 +259,8 @@ function effectiveRenameMap(
   return effective
 }
 
-function defaultResolutionFor(collision: ImportCollision): ImportCollisionResolution {
+export function defaultResolutionFor(collision: ImportCollision): ImportCollisionResolution {
+  if (collision.kind === "ability" && collision.abilityMatchKey) return "update"
   return collision.kind === "spell" ? "link" : "rename"
 }
 
@@ -268,6 +311,10 @@ export function importModifierMatchesSkippedCollision(
 ): boolean {
   for (const collision of collisions) {
     if (resolutionMap[collision.id] !== "skip") continue
+    if (collision.abilityLabel) {
+      if (sourceLabel === collision.abilityLabel) return true
+      continue
+    }
     const prefix = MODIFIER_SOURCE_PREFIX_BY_KIND[collision.kind]
     if (!prefix) continue
     const expected = `${prefix}${collision.incomingName}`
@@ -288,7 +335,7 @@ function stripSkippedCollisionRows(
     const resolution = resolutionMap[collision.id] ?? defaultResolutionFor(collision)
     if (resolution !== "skip") continue
     const set = skippedByKind.get(collision.kind) ?? new Set<string>()
-    set.add(collision.incomingName.trim().toLowerCase())
+    set.add(collision.abilityMatchKey ? collision.id : collision.incomingName.trim().toLowerCase())
     skippedByKind.set(collision.kind, set)
   }
   if (!skippedByKind.size) return content
@@ -300,9 +347,11 @@ function stripSkippedCollisionRows(
     if (!Array.isArray(rows) || !rows.length) continue
     next = {
       ...next,
-      [key]: rows.filter(
-        (row) => !names.has(String((row as { name?: string }).name ?? "").trim().toLowerCase()),
-      ),
+      [key]: rows.filter(row => {
+        const item = row as AbilityIdentityFields
+        return !(kind === "ability" && names.has(abilityCollisionId(item))) &&
+          !names.has(String(item.name ?? "").trim().toLowerCase())
+      }),
     }
   }
   return next
@@ -314,12 +363,14 @@ export function applyImportCollisionResolutions(
   collisions: ImportCollision[],
   resolutionMap: ImportCollisionResolutionMap,
   renameMap: ImportRenameMap = {},
+  onAbilityRename?: AbilityRenameListener,
 ): ImportContent {
   if (!collisions.length) return content
   const withoutSkipped = stripSkippedCollisionRows(content, collisions, resolutionMap)
   const renamed = applyImportRenames(
     withoutSkipped,
     effectiveRenameMap(collisions, resolutionMap, renameMap),
+    onAbilityRename,
   )
   return stripLinkedSpellRows(renamed, collisions, resolutionMap)
 }
@@ -333,7 +384,7 @@ function renamedName(
 }
 
 /** Apply user-approved renames across import content and rewrite linked references. */
-export function applyImportRenames(content: ImportContent, renameMap: ImportRenameMap): ImportContent {
+export function applyImportRenames(content: ImportContent, renameMap: ImportRenameMap, onAbilityRename?: AbilityRenameListener): ImportContent {
   const classRename = new Map<string, string>()
   for (const row of content.classes ?? []) {
     const next = renamedName("class", row.name, renameMap)
@@ -386,13 +437,15 @@ export function applyImportRenames(content: ImportContent, renameMap: ImportRena
   }
 
   if (content.abilities?.length) {
-    next.abilities = content.abilities.map((row) => ({
-      ...row,
-      name: renamedName("ability", row.name, renameMap),
-      source_name: row.source_name
-        ? (classRename.get(row.source_name) ?? renamedName("class", row.source_name, renameMap))
-        : row.source_name,
-    }))
+    next.abilities = content.abilities.map(row => {
+      const name = renameMap[abilityCollisionId(row)] ?? renamedName("ability", row.name, renameMap)
+      const owner = row.source_name && row.source_type === "class"
+        ? renamedName("class", row.source_name, renameMap) : row.source_name
+      if (name === row.name && owner === row.source_name) return row
+      const renamed = {...row, name, source_name: owner}
+      onAbilityRename?.(row, renamed)
+      return renamed
+    })
   }
 
   if (content.subclasses?.length) {
@@ -466,7 +519,7 @@ function collisionNamesByResolution(
     const resolution = resolutionMap[collision.id] ?? defaultResolutionFor(collision)
     if (resolution !== wanted) continue
     const list = byKind[collision.kind] ?? []
-    list.push(collision.incomingName.trim().toLowerCase())
+    list.push(collision.abilityMatchKey ?? collision.incomingName.trim().toLowerCase())
     byKind[collision.kind] = list
   }
   return byKind

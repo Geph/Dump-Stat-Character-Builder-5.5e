@@ -21,12 +21,14 @@ type ImportStagingPanelProps = {
   hasCardArt: boolean
   hasModifiers: boolean
   onNext: () => void
+  onChooseStage: (index: number) => void
+  onChoosePhase: (phase: ImportReviewPhase) => void
   canNext: boolean
   onBack?: () => void
   canBack?: boolean
   /** Extra controls in the top nav row (e.g. Skip all on the content step). */
   toolbarMid?: ReactNode
-  /** Right-side header actions when Next is hidden (e.g. Confirm / Cancel on the last step). */
+  /** Batch actions, available from every stage once blocking choices are resolved. */
   footerEnd?: ReactNode
   /** Name-collision review (after the user picks what to import). */
   conflictsChildren?: ReactNode
@@ -47,6 +49,8 @@ export function ImportStagingPanel({
   hasCardArt,
   hasModifiers,
   onNext,
+  onChooseStage,
+  onChoosePhase,
   canNext,
   onBack,
   canBack = false,
@@ -132,7 +136,7 @@ export function ImportStagingPanel({
 
       {stages.length > 1 ? (
         <div
-          className="flex items-center justify-center gap-1.5"
+          className="flex flex-wrap items-center gap-1.5"
           role="tablist"
           aria-label="Import stages"
         >
@@ -143,12 +147,14 @@ export function ImportStagingPanel({
               role="tab"
               aria-selected={index === safeIndex}
               aria-label={`Stage ${index + 1}: ${entry.label}`}
-              disabled
+              onClick={() => onChooseStage(index)}
               className={cn(
-                "h-2 rounded-full transition-all",
-                index === safeIndex ? "w-6 bg-primary" : "w-2 bg-border",
+                "min-h-11 rounded-lg border border-border px-3 text-sm font-medium",
+                index === safeIndex ? "bg-primary text-primary-foreground" : "bg-background text-foreground",
               )}
-            />
+            >
+              {entry.label}
+            </button>
           ))}
         </div>
       ) : null}
@@ -163,22 +169,24 @@ export function ImportStagingPanel({
 
       {showPhaseToggle ? (
         <div
-          className="flex gap-1 rounded-lg border border-border bg-muted/30 p-1"
+          className="flex flex-wrap gap-1 rounded-lg border border-border bg-muted/30 p-1"
           role="tablist"
           aria-label="Review phase"
         >
-          {phaseTabs.map((tab, index) => (
-            <span
+          {phaseTabs.map((tab) => (
+            <button
               key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={phase === tab.id}
+              onClick={() => onChoosePhase(tab.id)}
               className={cn(
-                "flex-1 rounded-md px-3 py-1.5 text-center text-xs font-semibold",
-                phase === tab.id
-                  ? "bg-background text-foreground shadow-sm"
-                  : "text-muted-foreground",
+                "min-h-11 flex-1 rounded-md px-3 text-center text-sm font-semibold",
+                phase === tab.id ? "bg-background text-foreground shadow-sm" : "text-muted-foreground",
               )}
             >
-              {index + 1}. {tab.label}
-            </span>
+              {tab.label}
+            </button>
           ))}
         </div>
       ) : null}
@@ -207,11 +215,8 @@ export function ImportStagingPanel({
               {nextLabel}
               <ChevronRight className="h-3.5 w-3.5" aria-hidden />
             </button>
-          ) : footerEnd ? (
-            <div className="flex flex-wrap items-center justify-end gap-2">{footerEnd}</div>
-          ) : (
-            <span />
-          )}
+          ) : null}
+          {footerEnd && <div className="flex flex-wrap items-center justify-end gap-2">{footerEnd}</div>}
         </div>
       ) : null}
 

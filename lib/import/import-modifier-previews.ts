@@ -1,3 +1,4 @@
+import { abilityReviewLabel } from "./import-collisions"
 import type { ImportContent } from "@/lib/import/content-schema"
 import {
   parseBackgroundFeatGrantChoice,
@@ -169,9 +170,7 @@ export function collectUnmatchedModifierFeatures(
   }
 
   for (const ability of content.abilities ?? []) {
-    const label = ability.source_name
-      ? `Ability: ${ability.name} (${ability.source_name})`
-      : `Ability: ${ability.name}`
+    const label = abilityReviewLabel(ability)
     collectUnmatchedFromFeature(label, abilityAsFeatureCarrier(ability) as unknown as Feature, entries)
   }
 
@@ -381,9 +380,7 @@ export function collectImportModifierReview(content: ImportContent): ImportModif
   }
 
   for (const ability of content.abilities ?? []) {
-    const label = ability.source_name
-      ? `Ability: ${ability.name} (${ability.source_name})`
-      : `Ability: ${ability.name}`
+    const label = abilityReviewLabel(ability)
     const carrier = abilityAsFeatureCarrier(ability)
     pushReviewRow(rows, label, carrier, previewFromFeature(label, carrier))
   }
@@ -450,9 +447,7 @@ export function collectUnresolvedImportMechanics(
   }
 
   for (const ability of content.abilities ?? []) {
-    const label = ability.source_name
-      ? `Ability: ${ability.name} (${ability.source_name})`
-      : `Ability: ${ability.name}`
+    const label = abilityReviewLabel(ability)
     pushUnresolvedEntries(entries, label, abilityAsFeatureCarrier(ability))
   }
 
@@ -496,9 +491,7 @@ export function collectImportModifierPreviews(content: ImportContent): ImportMod
   }
 
   for (const ability of content.abilities ?? []) {
-    const label = ability.source_name
-      ? `Ability: ${ability.name} (${ability.source_name})`
-      : `Ability: ${ability.name}`
+    const label = abilityReviewLabel(ability)
     previews.push(...previewFromFeature(label, abilityAsFeatureCarrier(ability)))
   }
 

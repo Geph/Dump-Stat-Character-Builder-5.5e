@@ -3,6 +3,8 @@ import {
   type ModifierCatalogEntry,
 } from "@/lib/compendium/modifier-catalog"
 import type { CustomAbility } from "@/lib/types"
+import { preferredAbilityCandidate, type ClassAbilityMatchTarget } from "@/lib/builder/class-ability-match"
+import { normalizeAbilityKey } from "./custom-ability-identity"
 
 /** Must match {@link WEAPON_MASTERY_PROPERTIES_CATALOG_ID} in system-option-catalogs.ts */
 const WEAPON_MASTERY_PROPERTIES_CATALOG_LOOKUP_ID = "00000000-0000-4000-8000-000000000004"
@@ -55,30 +57,37 @@ export function firstClauseOfWeaponMasteryRule(text: string): string {
 
 export function weaponMasteryCatalogEntriesFromAbilities(
   customAbilities?: CustomAbility[] | null,
+  scopes: readonly ClassAbilityMatchTarget[] = [],
 ): ModifierCatalogEntry[] {
   if (!customAbilities?.length) return []
   const ability = customAbilities.find((row) => row.id === WEAPON_MASTERY_PROPERTIES_CATALOG_LOOKUP_ID)
   const systemEntries = normalizeModifierCatalog(
     (ability as unknown as Record<string, unknown> | undefined)?.modifier_catalog,
   )
-  const importedEntries = customAbilities
-    .filter((row) => row.ability_role === "weapon_mastery")
-    .map((row) => {
-      const description = row.description?.trim() || row.name
-      return {
-        id: `cat_weapon_mastery_${row.id}`,
-        name: row.name,
-        group: "Mastery Properties",
-        summary: firstClauseOfWeaponMasteryRule(stripHtml(description)),
-        description,
-        characteristics: [],
-        activation: null,
-      } satisfies ModifierCatalogEntry
+  const byName = new Map(systemEntries.map(entry => [normalizeAbilityKey(entry.name), entry]))
+  const variants = new Map<string, CustomAbility[]>()
+  for (const row of customAbilities) {
+    if (row.ability_role !== "weapon_mastery") continue
+    const key = normalizeAbilityKey(row.name)
+    const matching = variants.get(key)
+    if (matching) matching.push(row)
+    else variants.set(key, [row])
+  }
+  for (const [key, candidates] of variants) {
+    // A weapon can reference a property even when this character cannot learn its class-specific variant.
+    const scoped = scopes.length ? preferredAbilityCandidate(candidates, scopes) : undefined
+    const row = scoped ?? preferredAbilityCandidate(candidates.filter(candidate => !candidate.attached_to_id), [])
+    if (!row) continue
+    const description = row.description?.trim() || row.name
+    byName.set(key, {
+      id: `cat_weapon_mastery_${row.id}`,
+      name: row.name,
+      group: "Mastery Properties",
+      summary: firstClauseOfWeaponMasteryRule(stripHtml(description)),
+      description,
+      characteristics: [],
+      activation: null,
     })
-
-  const byName = new Map<string, ModifierCatalogEntry>()
-  for (const entry of [...systemEntries, ...importedEntries]) {
-    byName.set(entry.name.trim().toLowerCase(), entry)
   }
   return [...byName.values()]
 }

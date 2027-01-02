@@ -4,6 +4,9 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { motion, AnimatePresence } from "framer-motion"
 import { ImportContentTypeHintSelect } from "@/components/import-content-type-hint-select"
 import { ClipboardImportPanel } from "@/components/import/clipboard-import-panel"
+import { JsonImportIntake, type PreparedTransfer } from "@/components/import/json-import-intake"
+import { readJsonBatch } from "@/components/import/read-json-batch"
+import { previewTransfers } from "@/lib/import/transfer-client"
 import { FirstVisitContentPicker } from "@/components/import/first-visit-content-picker"
 import { ImportSubclassMatchSelect } from "@/components/import/import-subclass-match-select"
 import { ImportWorkflowGuidancePanel } from "@/components/import/import-workflow-guidance-panel"
@@ -58,10 +61,6 @@ import { seedLocalExamplePack } from "@/lib/data/local-seed-packs"
 import { invalidateBuilderCompendiumCache } from "@/lib/data/builder-compendium-cache"
 import { EXAMPLE_SEED_PACKS, type ExampleSeedPackId } from "@/lib/seed-packs/pack-ids"
 import type { ExampleSeedFileError } from "@/lib/seed-packs/seed-example-pack"
-import {
-  importDumpStatExportItemsLocal,
-  parseDumpStatExportJson,
-} from "@/lib/data/local-import"
 import {
   Upload,
   FileText,
@@ -149,19 +148,11 @@ type ImportStatus =
   | "error"
 type ImportTab = "clipboard" | "pdf" | "pack"
 
-const SERVER_IMPORT_TABS: { id: ImportTab; label: string; icon: typeof ClipboardPaste }[] = [
+const IMPORT_TABS: { id: ImportTab; label: string; icon: typeof Upload }[] = [
+  { id: "pack", label: "Import JSON", icon: Upload },
   { id: "clipboard", label: "BYO LLM", icon: ClipboardPaste },
-  { id: "pdf", label: "PDF / JSON", icon: Upload },
+  ...(canUseServerImport() ? [{ id: "pdf" as const, label: "PDF" as const, icon: FileText }] : []),
 ]
-
-const STATIC_IMPORT_TABS: { id: ImportTab; label: string; icon: typeof ClipboardPaste }[] = [
-  { id: "clipboard", label: "BYO LLM", icon: ClipboardPaste },
-  { id: "pack", label: "JSON pack", icon: Upload },
-]
-
-const IMPORT_TABS = canUseServerImport()
-  ? SERVER_IMPORT_TABS
-  : STATIC_IMPORT_TABS
 
 const BULK_COLLISION_KIND_BY_SECTION: Partial<Record<string, ImportCollision["kind"]>> = {
   classes: "class",
@@ -189,7 +180,7 @@ export default function ImportPage() {
   const staticMode = isStaticDeploy()
   const { isCompactOnly } = useAppPresentationMode()
   const includeCardArt = !isCompactOnly
-  const [activeTab, setActiveTab] = useState<ImportTab>("clipboard")
+  const [activeTab, setActiveTab] = useState<ImportTab>("pack")
   const [pdfFile, setPdfFile] = useState<File | null>(null)
   const [pdfContentType, setPdfContentType] = useState<"all" | "specific">("all")
   const [pdfContentTypeHint, setPdfContentTypeHint] = useState("all")
@@ -213,8 +204,8 @@ export default function ImportPage() {
   const [seedStatus, setSeedStatus] = useState<ImportStatus>("idle")
   const [seedPackErrors, setSeedPackErrors] = useState<ExampleSeedFileError[]>([])
   const [seedPackId, setSeedPackId] = useState<ExampleSeedPackId | null>(null)
-  const [packStatus, setPackStatus] = useState<ImportStatus>("idle")
-  const [packFile, setPackFile] = useState<File | null>(null)
+  const [preparedTransfer, setPreparedTransfer] = useState<PreparedTransfer | null>(null)
+  const [intakeBusy, setIntakeBusy] = useState(false)
   const [message, setMessage] = useState("")
   const [importReport, setImportReport] = useState<ImportReport | null>(null)
   const [pendingImport, setPendingImport] = useState<{
@@ -490,8 +481,6 @@ export default function ImportPage() {
     }
     return phases
   }
-  const firstReviewPhaseForStage = (stage: ImportStage): ImportReviewPhase =>
-    reviewPhasesForStage(stage)[0] ?? "content"
   const activeReviewPhases = activeReviewStage
     ? reviewPhasesForStage(activeReviewStage)
     : (["content"] as ImportReviewPhase[])
@@ -519,9 +508,8 @@ export default function ImportPage() {
     }
     if (isLastReviewStage) return
     const nextIndex = reviewStageIndex + 1
-    const nextStage = pendingImport.stages[nextIndex]
     setReviewStageIndex(nextIndex)
-    setReviewPhase(firstReviewPhaseForStage(nextStage))
+    setReviewPhase("content")
   }
 
   const stageCollisionsResolved = collisionRenamesResolved(
@@ -536,10 +524,7 @@ export default function ImportPage() {
         renameMap,
       )
     : true
-  const reviewReadyToConfirm =
-    allCollisionsResolved &&
-    (!stagedReview ||
-      (isLastReviewStage && activeReviewPhaseIndex === activeReviewPhases.length - 1))
+  const reviewReadyToConfirm = allCollisionsResolved
 
   const canGoPreviousReview =
     stagedReview && (activeReviewPhaseIndex > 0 || reviewStageIndex > 0)
@@ -645,12 +630,10 @@ export default function ImportPage() {
     setProposalSelections(defaultProposalSelections(pendingImport.proposals))
   }, [pendingImport?.proposals])
 
+  const resetReviewPhase = stagedReview && !activeReviewPhases.includes(reviewPhase)
   useEffect(() => {
-    if (!stagedReview || !activeReviewPhases.length) return
-    if (!activeReviewPhases.includes(reviewPhase)) {
-      setReviewPhase(activeReviewPhases[0])
-    }
-  }, [activeReviewPhases, reviewPhase, stagedReview])
+    if (resetReviewPhase) setReviewPhase("content")
+  }, [resetReviewPhase])
 
   useEffect(() => {
     if (!pendingImport) {
@@ -665,11 +648,7 @@ export default function ImportPage() {
     if (!hadPendingImportRef.current) {
       hadPendingImportRef.current = true
       setReviewStageIndex(0)
-      setReviewPhase(
-        pendingImport.stages[0]
-          ? firstReviewPhaseForStage(pendingImport.stages[0])
-          : "content",
-      )
+      setReviewPhase("content")
       setPreviewSkipKeys(new Set())
       setCardArtUrlMap(
         includeCardArt ? buildInitialImportCardArtUrlMap(pendingImport.content) : {},
@@ -770,7 +749,7 @@ export default function ImportPage() {
     setCardArtUrlMap({})
     setPreviewSkipKeys(new Set())
     setPdfFile(null)
-    setPackFile(null)
+    setPreparedTransfer(null)
     setPdfContentType("all")
     setPdfContentTypeHint("all")
     setPdfSpecificContent("")
@@ -856,7 +835,7 @@ export default function ImportPage() {
   }
 
   const handleConfirmImport = async (selections: ImportProposalSelections) => {
-    if (!pendingImport) return
+    if (!pendingImport || confirmingImport || !reviewReadyToConfirm || backgroundFeatGateBlocking) return
 
     setConfirmingImport(true)
     setMessage("")
@@ -925,6 +904,15 @@ export default function ImportPage() {
 
   const handlePdfUpload = async () => {
     if (!pdfFile) return
+    if (pdfFile.name.toLowerCase().endsWith(".json") || pdfFile.type === "application/json") {
+      try {
+        await reviewJson(await pdfFile.text(), pdfFile.name)
+      } catch (error) {
+        setPdfStatus("error")
+        setMessage(error instanceof Error ? error.message : "Could not read the selected file.")
+      }
+      return
+    }
 
     setPdfStatus("uploading")
     setMessage("")
@@ -1067,7 +1055,7 @@ export default function ImportPage() {
             collisions: data.collisions,
             stages: data.stages,
             stagingSummary: data.stagingSummary,
-            materialSource: importMaterialSource,
+            materialSource: data.materialSource ?? importMaterialSource,
             preferSameSourceReplacements: sameSourceOpt,
           })
           setMessage("")
@@ -1142,9 +1130,33 @@ export default function ImportPage() {
     }
   }
 
+  const reviewJson = async (text: string, name: string) => {
+    setTextStatus("processing")
+    setMessage("")
+    try {
+      const batch = readJsonBatch([{ text, name }])
+      if (batch.kind === "extract") {
+        await submitTextImport({ text: batch.text, importMode: "byo-json" })
+        return
+      }
+      setPendingImport(null)
+      setImportReport(null)
+      if (batch.kind === "versions") {
+        setPreparedTransfer({review: batch.review, label: name})
+      } else {
+        const preview = await previewTransfers(batch.documents)
+        setPreparedTransfer({ documents: batch.documents, preview, label: name })
+      }
+      setTextStatus("idle")
+      setActiveTab("pack")
+    } catch (reason) {
+      setTextStatus("error")
+      setMessage(reason instanceof Error ? reason.message : "Could not preview the JSON.")
+    }
+  }
+
   const handleJsonImport = () => {
-    if (!jsonImportText.trim()) return
-    void submitTextImport({ text: jsonImportText, importMode: "byo-json" })
+    if (jsonImportText.trim()) void reviewJson(jsonImportText, "Pasted JSON")
   }
 
   const handleServerAiImport = () => {
@@ -1281,34 +1293,6 @@ export default function ImportPage() {
     return false
   }
 
-  const handleJsonPackImport = async () => {
-    if (!packFile) return
-    setPackStatus("processing")
-    setMessage("")
-
-    try {
-      const raw = await packFile.text()
-      const items = parseDumpStatExportJson(raw)
-      if (!items?.length) {
-        setPackStatus("error")
-        setMessage("Invalid Dump Stat JSON export file.")
-        return
-      }
-      const data = await importDumpStatExportItemsLocal(items)
-      setPackStatus("success")
-      const breakdownText = Object.entries(data.breakdown)
-        .filter(([, count]) => count > 0)
-        .map(([type, count]) => `${count} ${type}`)
-        .join(", ")
-      setMessage(
-        `Imported ${data.count} items${breakdownText ? `: ${breakdownText}` : ""} into ${getStorageLabel()}`,
-      )
-    } catch (err) {
-      setPackStatus("error")
-      setMessage(err instanceof Error ? err.message : "Failed to import JSON pack.")
-    }
-  }
-
   const getStatusIcon = (status: ImportStatus) => {
     switch (status) {
       case "processing":
@@ -1330,8 +1314,7 @@ export default function ImportPage() {
   const isSuccessMessage =
     pdfStatus === "success" ||
     seedStatus === "success" ||
-    textStatus === "success" ||
-    packStatus === "success"
+    textStatus === "success"
 
   const isPartialMessage = seedStatus === "partial"
 
@@ -1531,6 +1514,11 @@ export default function ImportPage() {
                 hasCardArt={stageHasCardArt}
                 hasModifiers={stageHasModifiers}
                 onNext={goNextReview}
+                onChooseStage={(index) => {
+                  setReviewStageIndex(index)
+                  setReviewPhase("content")
+                }}
+                onChoosePhase={setReviewPhase}
                 canNext={canGoNextReview}
                 onBack={goPreviousReview}
                 canBack={Boolean(canGoPreviousReview)}
@@ -1714,7 +1702,7 @@ export default function ImportPage() {
                 <p className="text-sm font-semibold text-foreground">Import source</p>
                 <p className="text-xs text-muted-foreground">
                   {importSourceOpen
-                    ? "Hide BYO LLM / PDF tools while reviewing"
+                    ? "Hide import tools while reviewing"
                     : "Collapsed while you review — expand to change source or start over"}
                 </p>
               </div>
@@ -1732,7 +1720,7 @@ export default function ImportPage() {
               <div
                 role="tablist"
                 aria-label="Import source"
-                className={`flex gap-1 p-2 bg-muted/40 ${isReviewingImport ? "border-t border-border" : ""} border-b border-border`}
+                className={`flex flex-wrap gap-1 p-2 bg-muted/40 ${isReviewingImport ? "border-t border-border" : ""} border-b border-border`}
               >
                 {IMPORT_TABS.map((tab) => {
                   const Icon = tab.icon
@@ -1743,8 +1731,12 @@ export default function ImportPage() {
                       type="button"
                       role="tab"
                       aria-selected={isActive}
-                      onClick={() => setActiveTab(tab.id)}
-                      className={`flex flex-1 sm:flex-none items-center justify-center gap-2 px-4 py-2.5 rounded-xl font-semibold text-sm transition-colors ${
+                      disabled={intakeBusy || confirmingImport || textStatus === "processing" || pdfStatus === "processing"}
+                      onClick={() => {
+                        setPreparedTransfer(null)
+                        setActiveTab(tab.id)
+                      }}
+                      className={`flex min-h-11 flex-1 sm:flex-none items-center justify-center gap-2 px-4 py-2.5 rounded-xl font-semibold text-sm transition-colors ${
                         isActive
                           ? "bg-background text-foreground shadow-sm border border-border/60"
                           : "text-muted-foreground hover:text-foreground hover:bg-background/60"
@@ -1760,46 +1752,20 @@ export default function ImportPage() {
               <div className="p-6">
                 <AnimatePresence mode="wait">
                   {activeTab === "pack" && (
-                    <motion.div
-                      key="pack"
-                      role="tabpanel"
-                  initial={{ opacity: 0, x: -8 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  exit={{ opacity: 0, x: 8 }}
-                  transition={{ duration: 0.15 }}
-                >
-                  <p className="text-muted-foreground mb-4">
-                    Upload a Dump Stat JSON export (single item or bulk section export from the compendium).
-                    Use compendium export buttons to share content packs between devices.
-                  </p>
-                  <div className="flex flex-col sm:flex-row gap-3">
-                    <label className="flex-1">
-                      <input
-                        key={`pack-file-${fileInputKey}`}
-                        type="file"
-                        accept=".json,application/json"
-                        onChange={(e) => setPackFile(e.target.files?.[0] || null)}
-                        className="hidden"
+                    <motion.div key="pack" role="tabpanel" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
+                      <JsonImportIntake
+                        initialBatch={preparedTransfer}
+                        onBusyChange={setIntakeBusy}
+                        onStart={() => {
+                          setMessage("")
+                          setImportReport(null)
+                          setFoundryGuidance(null)
+                          setPendingImport(null)
+                        }}
+                        onReviewExtract={(text) => submitTextImport({ text, importMode: "byo-json" })}
                       />
-                      <div className="flex items-center justify-center gap-2 px-4 py-3 bg-primary/10 border border-primary/20 rounded-xl cursor-pointer hover:bg-primary/15 transition-colors">
-                        <Upload className="w-5 h-5 text-primary" />
-                        <span className="font-medium truncate">
-                          {packFile ? packFile.name : "Choose JSON pack..."}
-                        </span>
-                      </div>
-                    </label>
-                    <button
-                      type="button"
-                      onClick={handleJsonPackImport}
-                      disabled={!packFile || packStatus === "processing"}
-                      className="flex items-center justify-center gap-2 px-6 py-3 bg-primary text-primary-foreground rounded-xl font-bold hover:bg-primary/90 transition-colors disabled:opacity-50"
-                    >
-                      {getStatusIcon(packStatus)}
-                      {packStatus === "processing" ? "Importing..." : "Import pack"}
-                    </button>
-                  </div>
-                </motion.div>
-              )}
+                    </motion.div>
+                  )}
 
               {(canUseServerImport() || canUseClientByoImport()) && activeTab === "clipboard" && (
                 <motion.div

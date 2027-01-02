@@ -51,6 +51,8 @@ export interface FeatureChoice {
   category: string // e.g., "Fighting Style", "Skill Proficiency"
   options: {
     name: string
+    /** Existing compendium ID for a dynamically resolved choice with an ambiguous display name. */
+    value?: string
     description: string
     modifierRefs?: string[]
     linkedModifiers?: LinkedModifierInstance[]

@@ -1,4 +1,5 @@
 import type { ImportContent } from "@/lib/import/content-schema"
+import { customAbilityIdentity, type AbilityIdentityFields } from "@/lib/compendium/custom-ability-identity"
 import {
   expandCardArtIntoReviewStubs,
   isCardArtOnlyImport,
@@ -179,14 +180,21 @@ export async function finalizeImportWithPersist(
     applyImportCardArtUrls(pendingContent, cardArtUrlMap),
     skippedPreviewKeys,
   )
+  const selectedAbilities = new Set(selections.customAbilityIds)
+  const retainSelection = (before: AbilityIdentityFields, after: AbilityIdentityFields) => {
+    if (selections.customAbilityIds.includes(`ability:${customAbilityIdentity(before)}`)) {
+      selectedAbilities.add(`ability:${customAbilityIdentity(after)}`)
+    }
+  }
   const renamed = collisions.length
     ? applyImportCollisionResolutions(
         reviewed,
         collisions,
         collisionResolutionMap,
         renameMap,
+        retainSelection,
       )
-    : applyImportRenames(reviewed, renameMap)
+    : applyImportRenames(reviewed, renameMap, retainSelection)
 
   if (isCardArtOnlyImport(pendingContent) || isCardArtOnlyImport(renamed)) {
     return persist(renamed, materialSource, {
@@ -204,7 +212,7 @@ export async function finalizeImportWithPersist(
 
   const proposals = collectImportProposals(renamed)
   const withModifiers = enrichImportContentModifiers(
-    applyProposalSelections(renamed, proposals, selections),
+    applyProposalSelections(renamed, proposals, {...selections, customAbilityIds: [...selectedAbilities]}),
   )
   return persist(withModifiers, materialSource, {
     ...persistOptions,

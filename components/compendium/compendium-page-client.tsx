@@ -91,6 +91,7 @@ import {
 import { enrichClassesList } from "@/lib/compendium/normalize-class-data"
 import { enrichSpeciesList } from "@/lib/compendium/normalize-species-traits"
 import { canClearCompendiumViaApi } from "@/lib/config/deploy-mode"
+import { ClassTransferActions } from "./class-transfer-actions"
 import { clearIndexedDbStore } from "@/lib/data/indexed-db-store"
 import { RichTextContent } from "@/components/compendium/rich-text-editor"
 import { BackgroundDetailStrip } from "@/components/compendium/background-detail-strip"
@@ -2665,6 +2666,9 @@ const UNASSIGNED_SPELL_CLASS = "__unassigned__"
                 </div>
               ) : null}
             </dl>
+          )}
+          {activeTab === "classes" && (
+            <ClassTransferActions key={(selectedItem as DndClass).id} classId={(selectedItem as DndClass).id} name={(selectedItem as DndClass).name} />
           )}
           {activeTab === "classes" && (() => {
             const row = classComplexityDetailRow(selectedItem as DndClass)

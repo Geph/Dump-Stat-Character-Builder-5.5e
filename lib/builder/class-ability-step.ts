@@ -36,6 +36,8 @@ export type ClassAbilityFeatureEntry = {
   feature: Feature
   source: "class" | "subclass"
   subclassName?: string | null
+  subclassId?: string | null
+  publisher?: string | null
   /** Scopes Weapon Mastery picks to what the class can actually wield. */
   weaponProficiencies?: string[] | null
 }
@@ -77,6 +79,9 @@ export function collectClassAbilityFeatures(params: {
   for (const levelEntry of params.classLevels) {
     const cls = params.classes.find((row) => row.id === levelEntry.classId)
     if (!cls) continue
+    const subclassId = subclassByClassId[levelEntry.classId]
+    const subclass = levelEntry.level >= resolveSubclassUnlockLevel(cls)
+      ? subclasses.find(row => row.id === subclassId) : undefined
 
     for (const feature of cls.features ?? []) {
       if (feature.level > levelEntry.level) continue
@@ -97,13 +102,13 @@ export function collectClassAbilityFeatures(params: {
         classLevel: levelEntry.level,
         feature,
         source: "class",
+        subclassName: subclass?.name,
+        subclassId: subclass?.id,
+        publisher: cls.source,
         weaponProficiencies: cls.weapon_proficiencies ?? null,
       })
     }
 
-    const subclassId = subclassByClassId[levelEntry.classId]
-    if (!subclassId || levelEntry.level < resolveSubclassUnlockLevel(cls)) continue
-    const subclass = subclasses.find((row) => row.id === subclassId)
     if (!subclass) continue
     for (const feature of (subclass.features ?? []) as Feature[]) {
       if (feature.level > levelEntry.level) continue
@@ -124,6 +129,8 @@ export function collectClassAbilityFeatures(params: {
         feature,
         source: "subclass",
         subclassName: subclass.name,
+        subclassId: subclass.id,
+        publisher: subclass.source ?? cls.source,
         weaponProficiencies: cls.weapon_proficiencies ?? null,
       })
     }

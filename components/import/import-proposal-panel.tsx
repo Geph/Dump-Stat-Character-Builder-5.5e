@@ -227,9 +227,11 @@ export function ImportProposalPanel({
                         ) : null}
                         <ConditionInfoTip description={ability.definition} />
                       </span>
-                      <span className="mt-0.5 block text-[10px] uppercase tracking-wide text-muted-foreground">
+                      <span className="mt-0.5 block text-sm text-muted-foreground">
                         {SOURCE_LABELS[ability.source]}
                         {ability.sourceName ? ` · ${ability.sourceName}` : ""}
+                        {typeof ability.originalRow?.source === "string" && ` · ${ability.originalRow.source}`}
+                        {ability.abilityRole && ` · ${ability.abilityRole.replaceAll("_", " ")}`}
                         {ability.talentCount
                           ? ` · ${ability.talentCount} talent${ability.talentCount === 1 ? "" : "s"}`
                           : ""}

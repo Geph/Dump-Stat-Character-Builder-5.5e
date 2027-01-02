@@ -10,6 +10,7 @@ import type {
 } from "@/lib/import/import-collisions"
 import { normalizeImportMaterialSource } from "@/lib/import/import-material-source"
 import { parseImportContentJsonDetailed } from "@/lib/import/parse-import-content-json"
+import { parseFoundryInput } from "@/lib/import/parse-foundry-dnd5e"
 import {
   finalizeImportWithPersist,
   prepareImportedContent,
@@ -25,6 +26,7 @@ import {
 
 export type ClientByoImportReviewResult = {
   needsConfirmation: true
+  materialSource?: string
   proposals: ImportProposalSet
   pendingContent: ImportContent
   previewSummary: string
@@ -50,11 +52,21 @@ export async function runClientByoJsonImport(
   persistOptions?: import("@/lib/import/persist-import-options").PersistImportOptions,
 ): Promise<ClientByoImportResult> {
   const trimmed = text.trim()
-  const parsed = parseImportContentJsonDetailed(trimmed)
-  if (!parsed.ok) {
-    throw new Error(parsed.error)
+  const foundry = parseFoundryInput(trimmed)
+  let content: ImportContent
+  let source = materialSource
+  if (foundry.kind === "content") {
+    content = foundry.content
+    source = materialSource.trim() || foundry.meta.sourceLabel
+  } else if (foundry.kind === "not_foundry") {
+    const parsed = parseImportContentJsonDetailed(trimmed)
+    if (!parsed.ok) throw new Error(parsed.error)
+    content = parsed.content
+  } else if (foundry.kind === "manifest") {
+    throw new Error(foundry.manifest.guidance.join(" "))
+  } else {
+    throw new Error(foundry.message)
   }
-  const content = parsed.content
 
   const multiClassBlock =
     !isCardArtOnlyImport(content) ? getMultipleClassImportBlock(content, "text") : null
@@ -63,7 +75,7 @@ export async function runClientByoJsonImport(
   }
 
   const reviewContent = expandCardArtIntoReviewStubs(content)
-  const collisions = await detectImportCollisionsLocal(reviewContent)
+  const collisions = await detectImportCollisionsLocal(reviewContent, normalizeImportMaterialSource(source))
   const prepared = prepareImportedContent(reviewContent, {
     collisions,
     charLength: trimmed.length,
@@ -72,6 +84,7 @@ export async function runClientByoJsonImport(
   if (prepared.kind === "confirm") {
     return {
       needsConfirmation: true,
+      materialSource: source,
       proposals: prepared.proposals,
       pendingContent: prepared.pendingContent,
       previewSummary: prepared.previewSummary,
@@ -81,8 +94,7 @@ export async function runClientByoJsonImport(
     }
   }
 
-  const source = normalizeImportMaterialSource(materialSource)
-  const result = await persistImportedContentLocal(prepared.content, source, persistOptions)
+  const result = await persistImportedContentLocal(prepared.content, normalizeImportMaterialSource(source), persistOptions)
   return {
     success: true,
     count: result.totalImported,

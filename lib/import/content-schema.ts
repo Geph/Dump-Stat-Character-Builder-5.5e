@@ -940,6 +940,11 @@ export const EquipmentImportSchema = z.object({
 })
 
 export const AbilityImportSchema = z.object({
+  source: z.string().nullable().optional(),
+  /** Disambiguates a subclass name that appears under more than one parent. */
+  parent_class_name: z.string().nullable().optional(),
+  attached_to_type: z.string().nullable().optional(),
+  attached_to_id: z.string().nullable().optional(),
   /** Hand-authored catalog wiring: do not infer additional modifiers from prose/name. */
   modifierWiring: z.literal("explicit").optional(),
   linkedModifiers: z.array(z.record(z.unknown())).transform((value) => value as LinkedModifierInstance[]).optional(),

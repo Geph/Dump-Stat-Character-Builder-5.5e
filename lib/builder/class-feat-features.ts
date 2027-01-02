@@ -3,7 +3,10 @@ import { scaledClassFeatGrantCount } from "@/lib/builder/scaled-feat-grant-count
 import { featureChoiceKey, resolveSubclassUnlockLevel } from "@/lib/builder/choices"
 import {
   abilityNameIsSelected,
-  collectSelectedCustomAbilityNames,
+  abilityPickOwners,
+  abilityPickScope,
+  abilityAppliesToClassOwners,
+  resolvePickedAbilityIds,
   isPickGatedCustomAbility,
 } from "@/lib/builder/picked-custom-abilities"
 import {
@@ -192,6 +195,8 @@ function owningClassIdForAbility(params: {
 export function getCustomAbilityFeatPickSlots(params: {
   classLevels: { classId: string; level: number }[]
   classes: DndClass[]
+  subclasses?: Subclass[]
+  subclassByClassId?: Record<string, string>
   catalog: ModifierCatalogEntry[]
   customAbilities: CustomAbility[]
   featureChoicePicks?: Record<string, string[]>
@@ -208,14 +213,17 @@ export function getCustomAbilityFeatPickSlots(params: {
   } = params
   if (!classLevels.length || !customAbilities.length) return []
 
-  const selectedNames = collectSelectedCustomAbilityNames({ featureChoicePicks })
+  const owners = abilityPickOwners(classLevels, classes, params.subclasses, params.subclassByClassId)
+  const selectedIds = resolvePickedAbilityIds(customAbilities, { owners, featureChoicePicks })
+  const scopes = owners.map(abilityPickScope)
   const slots: FeatPickSlot[] = []
 
   for (const ability of customAbilities) {
+    if (!abilityAppliesToClassOwners(ability, scopes) && !selectedIds.has(ability.id)) continue
     if (
       isPickGatedCustomAbility(ability) &&
       !includeUnselected &&
-      !abilityNameIsSelected(ability.name, selectedNames)
+      !selectedIds.has(ability.id)
     ) {
       continue
     }
@@ -226,7 +234,11 @@ export function getCustomAbilityFeatPickSlots(params: {
     )
     if (!grants.length) continue
 
-    const classId = owningClassIdForAbility({
+    const attachedOwner = owners.find(({row, class: cls, subclass}) =>
+      ability.attached_to_type === "subclass"
+        ? ability.attached_to_id != null && [row.subclass_id, subclass?.name].includes(ability.attached_to_id)
+        : ability.attached_to_type === "class" && ability.attached_to_id != null && [row.class_id, cls?.name].includes(ability.attached_to_id))
+    const classId = attachedOwner?.row.class_id ?? owningClassIdForAbility({
       abilityName: ability.name,
       classLevels,
       classes,

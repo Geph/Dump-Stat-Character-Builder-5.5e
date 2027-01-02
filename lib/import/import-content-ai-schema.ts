@@ -576,6 +576,7 @@ const ProposedClassResourceAiSchema = ClassResourceAiSchema.extend({
 
 const AbilityAiSchema = z.object({
   name: z.string(),
+  source: z.string().nullable(),
   description: z.string(),
   prerequisite_rules: z.array(PrerequisiteRuleAiSchema).nullable(),
   source_type: z

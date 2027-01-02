@@ -6,7 +6,7 @@ import { buildInputsFromSavedCharacter, computeDerivedCharacter } from "@/lib/ch
 import type { DashboardHydratedCharacter, DashboardCharacterRecord } from "@/lib/character/hydrate-dashboard"
 import { filterCustomAbilitiesForCharacterSheet } from "@/lib/character/filter-sheet-custom-abilities"
 import { applyCustomAbilityModifications } from "@/lib/character/modify-custom-ability"
-import { collectSelectedCustomAbilityNames } from "@/lib/builder/picked-custom-abilities"
+import { resolvePickedAbilityIds } from "@/lib/builder/picked-custom-abilities"
 import {
   formSelectionsFromState,
   mergeCompanionState,
@@ -268,7 +268,8 @@ function buildCompanionSummaries(
       equipmentIds: character.equipment_ids ?? [],
       equipmentCategories: hydrated.equipment.map((item) => item.category),
       spellIds: character.spell_ids ?? [],
-      selectedAbilityNames: collectSelectedCustomAbilityNames({
+      selectedAbilityIds: resolvePickedAbilityIds(customAbilities, {
+        owners: classDetails,
         featureChoicePicks: character.feature_choice_picks ?? {},
         grantedCustomAbilityNames: derived.grantedCustomAbilityNames,
       }),

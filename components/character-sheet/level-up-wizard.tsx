@@ -80,6 +80,7 @@ import {
 import { mergeAlchemistDiscoveryPicks } from "@/lib/compendium/alchemist-feature-wiring"
 import { normalizeBuilderPicks } from "@/lib/builder/builder-picks"
 import { withChosenOptionChrome } from "@/lib/character/chosen-option-label"
+import { abilityPickLabels } from "@/lib/builder/ability-choice-resolution"
 import { enrichFeatsList } from "@/lib/compendium/normalize-feats"
 import { filterSpellsForBuilder } from "@/lib/compendium/builder-spell-availability"
 import { filterEnabled } from "@/lib/compendium/compendium-enabled"
@@ -436,9 +437,11 @@ export function LevelUpWizard({ characterId, open, onClose, onComplete }: LevelU
       classWeaponProficiencies: selectedEntry.class?.weapon_proficiencies ?? null,
       equipmentCatalog: loaded.equipment,
       knownSpellNames,
-      subclassName: selectedEntry.subclass?.name ?? null,
+      subclassName: loaded.subclasses.find(row => row.id === subclassId)?.name ?? selectedEntry.subclass?.name,
+      subclassId: subclassId ?? selectedEntry.row.subclass_id,
+      source: selectedEntry.class?.source,
     }
-  }, [choicePicks, knownSpellNames, loaded, plan, selectedEntry])
+  }, [choicePicks, knownSpellNames, loaded, plan, selectedEntry, subclassId])
 
   const prerequisiteStats = useMemo(() => {
     if (!loaded || !plan) return null
@@ -465,6 +468,7 @@ export function LevelUpWizard({ characterId, open, onClose, onComplete }: LevelU
 
   const featureChoiceOptions = useMemo((): SkillChoiceOption[] => {
     if (!loaded || !plan || !selectedEntry || current?.kind !== "feature_choice") return []
+    const subclass = loaded.subclasses.find(row => row.id === subclassId) ?? selectedEntry.subclass
     const options = resolveFeatureChoiceOptions(current.feature, {
       abilityScores: prerequisiteStats?.abilityScores ?? loaded.character,
       proficientSkills: prerequisiteStats?.skillProficiencies ?? loaded.character.skill_proficiencies ?? [],
@@ -478,7 +482,9 @@ export function LevelUpWizard({ characterId, open, onClose, onComplete }: LevelU
       classWeaponProficiencies: selectedEntry.class?.weapon_proficiencies ?? null,
       equipmentCatalog: loaded.equipment,
       knownSpellNames,
-      subclassName: selectedEntry.subclass?.name ?? null,
+      subclassName: subclass?.name ?? null,
+      subclassId: subclass?.id,
+      source: selectedEntry.class?.source,
     })
     const isSkillChoice = isSkillProficiencyChoice({
       category: current.feature.choices?.category,
@@ -493,7 +499,7 @@ export function LevelUpWizard({ characterId, open, onClose, onComplete }: LevelU
       required: current.required,
       fallbackOptions: selectedEntry.class?.skill_choices?.options ?? [],
     })
-  }, [choicePicks, current, knownSpellNames, loaded, plan, selectedEntry, prerequisiteStats])
+  }, [choicePicks, current, knownSpellNames, loaded, plan, selectedEntry, prerequisiteStats, subclassId])
 
   const modifierChoiceOptions = useMemo(() => {
     if (!loaded || current?.kind !== "modifier_choice") return []
@@ -833,7 +839,7 @@ export function LevelUpWizard({ characterId, open, onClose, onComplete }: LevelU
 
               {current?.kind === "feature_choice" ? (
                 <MultiSelectChoices
-                  title={withChosenOptionChrome(current.title, choicePicks[current.id] ?? [])}
+                  title={withChosenOptionChrome(current.title, abilityPickLabels(choicePicks[current.id] ?? [], loaded?.customAbilities ?? []))}
                   hint={
                     current.mode === "swap"
                       ? `Optional: deselect one ${current.feature.choices?.category || "pick"} and choose a single replacement, or move on to keep what you have.`
@@ -841,6 +847,7 @@ export function LevelUpWizard({ characterId, open, onClose, onComplete }: LevelU
                   }
                   options={featureChoiceOptions.map((option) => ({
                     name: option.name,
+                    value: option.value,
                     description: resolveChoiceOptionDescription(
                       option,
                       current.feature.description,
